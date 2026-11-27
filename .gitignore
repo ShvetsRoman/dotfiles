@@ -4,6 +4,7 @@
 *.bak
 *.swp
 *~
+*.settings.toml.lock
 
 # Резервні копії
 backups/
