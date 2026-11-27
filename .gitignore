@@ -1,0 +1,22 @@
+# Тимчасові файли
+*.tmp
+*.log
+*.bak
+*.swp
+*~
+
+# Резервні копії
+backups/
+*.tar
+*.tar.gz
+
+# Секрети
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Системні файли
+.DS_Store
+Thumbs.db
