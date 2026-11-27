@@ -1,0 +1,10 @@
+schema_version = 1
+
+[browser]
+color_scheme = "auto"
+miller_column_width = 228
+preview_width = 339
+show_hidden = true
+show_preview = false
+show_sidebar = true
+view_mode = "grid"
