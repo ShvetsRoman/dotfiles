@@ -1,6 +1,7 @@
 schema_version = 1
 
 [browser]
+always_show_tab_bar = false
 color_scheme = "auto"
 miller_column_width = 228
 preview_width = 339
