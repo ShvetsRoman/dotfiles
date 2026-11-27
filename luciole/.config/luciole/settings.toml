@@ -1,11 +1,26 @@
 schema_version = 1
 
 [browser]
+accessed_column_width = 160
 always_show_tab_bar = false
-color_scheme = "auto"
-miller_column_width = 228
-preview_width = 339
+chooser_grid_icon_size = 80
+created_column_width = 160
+grid_icon_size = 80
+group_column_width = 80
+location_column_width = 260
+modified_column_width = 170
+name_column_width = 350
+owner_column_width = 80
+permissions_column_width = 70
+preview_width = 300
+show_group_column = true
 show_hidden = true
+show_modified_column = false
+show_owner_column = true
+show_permissions_column = true
 show_preview = false
-show_sidebar = true
+sidebar_width = 220
+size_column_width = 116
+thumbnail_policy = "never"
+type_column_width = 140
 view_mode = "grid"
