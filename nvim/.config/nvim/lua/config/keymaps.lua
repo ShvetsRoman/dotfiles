@@ -62,6 +62,10 @@ map("n", "<Esc>", "<cmd>nohlsearch<CR>", { desc = "Прибрати підсві
 
 map("n", "<leader>w", "<cmd>write<CR>", { desc = "Зберегти файл" })
 
+map("n", "<leader>sv", "<C-w>v", { desc = "Розділити вікно вертикально" })
+map("n", "<leader>sh", "<C-w>v", { desc = "Розділити вікно горизонтально" })
+map("n", "<leader>sx", "<cmd>close<CR>", { desc = "Закрити вікно" })
+
 map("n", "<C-h>", "<C-w>h", { desc = "Перейти у вікно ліворуч" })
 map("n", "<C-j>", "<C-w>j", { desc = "Перейти у вікно вниз" })
 map("n", "<C-k>", "<C-w>k", { desc = "Перейти у вікно вгору" })
