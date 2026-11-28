@@ -5,6 +5,7 @@ accessed_column_width = 160
 always_show_tab_bar = false
 chooser_grid_icon_size = 80
 created_column_width = 160
+density = "comfortable"
 grid_icon_size = 80
 group_column_width = 80
 location_column_width = 260
