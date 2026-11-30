@@ -14,6 +14,7 @@ name_column_width = 350
 owner_column_width = 80
 permissions_column_width = 70
 preview_width = 300
+show_drives = false
 show_group_column = true
 show_hidden = true
 show_modified_column = false
