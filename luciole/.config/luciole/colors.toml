@@ -18,19 +18,19 @@ on_primary_container = "#D8E9FF"
 # Secondary — нейтральні сірі відтінки
 # ------------------------------------------------------------
 
-secondary = "#A6AAB2"
+secondary = "#A6A7AC"
 on_secondary = "#202124"
-secondary_container = "#3A3D43"
-on_secondary_container = "#E0E2E7"
+secondary_container = "#303136"
+on_secondary_container = "#E6E6E8"
 
 # ------------------------------------------------------------
 # Tertiary — додатковий акцент
 # ------------------------------------------------------------
 
 tertiary = "#91B8D8"
-on_tertiary = "#172B3C"
-tertiary_container = "#344F68"
-on_tertiary_container = "#D5E8F7"
+on_tertiary = "#202124"
+tertiary_container = "#244A70"
+on_tertiary_container = "#D8E9FF"
 
 # ------------------------------------------------------------
 # Error — помилки
@@ -39,7 +39,7 @@ on_tertiary_container = "#D5E8F7"
 error = "#F07178"
 on_error = "#FFFFFF"
 error_container = "#642F35"
-on_error_container = "#FFDADB"
+on_error_container = "#F2F3F5"
 
 # ------------------------------------------------------------
 # Main surfaces — основні поверхні
@@ -47,7 +47,7 @@ on_error_container = "#FFDADB"
 
 surface = "#252629"
 on_surface = "#E6E6E8"
-on_surface_variant = "#A6A7AC"
+on_surface_variant = "#C3C4C9"
 
 # ------------------------------------------------------------
 # Surface containers — рівні фону
@@ -61,7 +61,7 @@ surface_container_high = "#303136"
 surface_container_highest = "#393A40"
 
 # ------------------------------------------------------------
-# Borders and overlays
+# Межі та накладення
 # ------------------------------------------------------------
 
 outline_variant = "#48494F"
@@ -72,5 +72,5 @@ scrim = "#000000"
 # Interactive states
 # ------------------------------------------------------------
 
-hover = "#41444B"
+hover = "#3A3D43"
 on_hover = "#F2F3F5"

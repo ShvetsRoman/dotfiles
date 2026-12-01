@@ -1,0 +1,26 @@
+# Згенеровано themes_manager — не редагувати вручну
+# Тема: McMojave Dark
+
+background = #252629
+foreground = #E6E6E8
+cursor-color = #5E9FE8
+cursor-text = #FFFFFF
+selection-background = #244A70
+selection-foreground = #D8E9FF
+
+palette = 0=#202124
+palette = 1=#F07178
+palette = 2=#8FD18F
+palette = 3=#E8C57B
+palette = 4=#5E9FE8
+palette = 5=#C29AE0
+palette = 6=#91B8D8
+palette = 7=#E6E6E8
+palette = 8=#48494F
+palette = 9=#FF9EA3
+palette = 10=#B4E5B4
+palette = 11=#F3DCA6
+palette = 12=#8FBEF0
+palette = 13=#D9B8ED
+palette = 14=#B8D6EC
+palette = 15=#FFFFFF

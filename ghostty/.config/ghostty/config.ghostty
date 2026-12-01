@@ -9,7 +9,7 @@
 # ------------------------------------------------------------
 
 # Використовувати власну тему McMojave Dark
-theme = Nord
+# theme = Nord
 # theme = McMojave-Dark
 
 # Темне оформлення вікна відповідно до теми
@@ -101,3 +101,6 @@ keybind = ctrl+shift+f=toggle_fullscreen
 # Перезавантаження конфігурації
 keybind = ctrl+shift+comma=reload_config
 
+# >>> themes_manager >>>
+theme = themes-manager-mcmojave-dark
+# <<< themes_manager <<<
