@@ -169,7 +169,7 @@ format = '[$state( $progress_current/$progress_total)]($style) '
 [python]
 symbol = " "
 style = "yellow"
-format = 'via [$symbol$version( \($virtualenv\))]($style) '
+format = ' via [$symbol$version( \($virtualenv\))]($style) '
 
 
 # ============================================================
@@ -179,7 +179,7 @@ format = 'via [$symbol$version( \($virtualenv\))]($style) '
 [nodejs]
 symbol = " "
 style = "green"
-format = "via [$symbol$version]($style) "
+format = " via [$symbol$version]($style) "
 
 
 # ============================================================
@@ -189,7 +189,7 @@ format = "via [$symbol$version]($style) "
 [rust]
 symbol = " "
 style = "peach"
-format = "via [$symbol$version]($style) "
+format = " via [$symbol$version]($style) "
 
 
 # ============================================================
@@ -199,7 +199,7 @@ format = "via [$symbol$version]($style) "
 [golang]
 symbol = " "
 style = "sky"
-format = "via [$symbol$version]($style) "
+format = " via [$symbol$version]($style) "
 
 
 # ============================================================
