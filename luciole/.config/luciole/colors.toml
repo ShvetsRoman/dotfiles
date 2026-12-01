@@ -54,7 +54,8 @@ on_surface_variant = "#A6A7AC"
 # ------------------------------------------------------------
 
 # surface_container_low = "#202124"
-surface_container_low = "#252629"
+# surface_container_low = "#252629"
+surface_container_low = "#222326"
 surface_container = "#292A2E"
 surface_container_high = "#303136"
 surface_container_highest = "#393A40"
