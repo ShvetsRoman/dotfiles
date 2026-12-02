@@ -1,0 +1,73 @@
+[CompactMode]
+IconSize=32
+MaximumTextWidthIndex=1
+PreviewSize=64
+
+[ContentDisplay]
+ElidingMode=Right
+UsePermissionsFormat=CombinedFormat
+UseShortRelativeDates=false
+
+[ContextMenu]
+ShowCopyToOtherSplitView=false
+ShowDuplicateHere=false
+ShowMoveToOtherSplitView=false
+ShowOpenInNewWindow=false
+ShowOpenInSplitView=false
+ShowViewMode=false
+
+[DetailsMode]
+IconSize=22
+PreviewSize=32
+
+[ExtractDialog]
+1745x1091 screen: Height=690
+1745x1091 screen: Width=1163
+
+[General]
+BrowseThroughArchives=true
+CloseSplitViewChoice=InactiveView
+ConfirmClosingMultipleTabs=false
+DoubleClickViewAction=none
+RememberOpenedTabs=false
+ShowFullPath=true
+ShowSelectionToggle=false
+ShowStatusBar=FullWidth
+SortingChoice=CaseInsensitiveSorting
+TabStyle=FixedSize
+UseTabForSwitchingSplitView=true
+Version=202
+ViewPropsTimestamp=2025,12,5,19,27,45.23
+
+[IconsMode]
+IconSize=64
+MaximumTextLines=1
+PreviewSize=112
+TextWidthIndex=0
+
+[InformationPanel]
+dateFormat=ShortFormat
+
+[KFileDialog Settings]
+Places Icons Auto-resize=false
+Places Icons Static Size=22
+
+[MainWindow]
+MenuBar=Disabled
+
+[MainWindow][Toolbar mainToolBar]
+IconSize=16
+ToolButtonStyle=IconOnly
+
+[Notification Messages]
+warnAboutRisksBeforeActingAsAdmin=false
+
+[PreviewSettings]
+Plugins=ai.storyteller.vectorcraft,glycin-image-rs,imagethumbnail,glycin-heif,exrthumbnail,jpegthumbnail,glycin-jxl,windowsimagethumbnail,glycin-svg,svgthumbnail
+
+[Toolbar mainToolBar]
+IconSize=16
+ToolButtonStyle=IconOnly
+
+[UiSettings]
+ColorScheme=McMojave
