@@ -4,102 +4,238 @@
 # Середовище: Arch Linux + KDE Plasma (Wayland)
 # ============================================================
 
+# ============================================================
+#  Ghostty: конфіг для Arch Linux + KDE Plasma
+#  Розміщення: ~/.config/ghostty/config
+#  Перезавантаження конфігу: ctrl+shift+, (за замовчуванням)
+#  Усі доступні опції: ghostty +show-config --default --docs
+#  Список тем:         ghostty +list-themes
+#  Список шрифтів:     ghostty +list-fonts
+#  Список дій для keybind: ghostty +list-actions
+# ============================================================
+
 # ------------------------------------------------------------
-# ТЕМА
+#  ШРИФТ
 # ------------------------------------------------------------
+# Основний шрифт (має бути встановлений у системі).
+# Приклади: "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Iosevka"
+font-family = "JetBrainsMono Nerd Font"
 
-# Використовувати власну тему McMojave Dark
-# theme = Nord
-# theme = McMojave-Dark
+# Запасний шрифт (напр. для кирилиці чи емодзі), можна вказати кілька рядків.
+# font-family = "Noto Color Emoji"
 
-# Темне оформлення вікна відповідно до теми
-window-theme = dark
-
-# ------------------------------------------------------------
-# ШРИФТ
-# ------------------------------------------------------------
-
-# Назва шрифту
-font-family = JetBrainsMono Nerd Font
-
-# Розмір шрифту
+# Розмір шрифту в пунктах.
 font-size = 16
 
-# ------------------------------------------------------------
-# КУРСОР
-# ------------------------------------------------------------
+# Стилі шрифту. Значення: назва стилю, або false щоб вимкнути.
+# font-style = "Medium"
+# font-style-bold = "ExtraBold"
 
-# Форма курсора: block, bar або underline
-cursor-style = block
+# OpenType-фічі. Ліґатури вмикаються за замовчуванням;
+# щоб вимкнути ліґатури (==, ->, != тощо), розкоментуй:
+# font-feature = -calt
+# font-feature = -liga
+# font-feature = -dlig
 
-# Блимання курсора
-cursor-style-blink = false
+# Висота клітинки: додає інтервал між рядками (значення в px або %).
+adjust-cell-height = 10%
 
 # ------------------------------------------------------------
-# ПРОЗОРІСТЬ ТА РОЗМИТТЯ ФОНУ
+#  ТЕМА ТА КОЛЬОРИ
 # ------------------------------------------------------------
+# Вбудована тема (перелік: ghostty +list-themes).
+# Популярні: "Catppuccin Mocha", "Dracula", "Gruvbox Dark", "Tokyo Night",
+#            "Nord", "Rose Pine", "Solarized Dark Higher Contrast"
+# theme = Catppuccin Mocha
 
-# Прозорість фону: 1.0 — непрозорий, 0.0 — прозорий
+# Автоперемикання світла/темна тема за системною (Plasma):
+# theme = light:Catppuccin Latte,dark:Catppuccin Mocha
+
+# Ручні кольори (перекривають тему):
+# background = #1e1e2e
+# foreground = #cdd6f4
+# selection-background = #45475a
+# selection-foreground = #cdd6f4
+
+# Мінімальний контраст тексту до фону (1 = вимкнено, до 21).
+# Корисно для темних кольорів на темному фоні.
+minimum-contrast = 1.1
+
+# ------------------------------------------------------------
+#  ПРОЗОРІСТЬ ТА BLUR
+# ------------------------------------------------------------
+# Прозорість фону: 0.0 (повністю прозорий) .. 1.0 (непрозорий).
 background-opacity = 0.90
 
-# Розмиття фону: true — увімкнути
+# Розмиття фону за вікном. Працює на KDE Plasma (Wayland).
+# Значення: true | false | число (радіус).
 background-blur = true
 
-# Застосовувати прозорість також до комірок із власним фоном
-background-opacity-cells = false
-
 # ------------------------------------------------------------
-# ВІКНО
+#  ВІКНО ТА ІНТЕГРАЦІЯ З KDE
 # ------------------------------------------------------------
+# Хто малює рамку вікна:
+#   auto   : за замовчуванням
+#   server : рамку малює KWin (виглядає рідно в Plasma) ← рекомендую
+#   client : рамку малює GTK (стиль GNOME)
+#   none   : без рамки
+window-decoration = server
 
-# Початковий розмір вікна
-window-width = 120
-window-height = 35
+# Власний GTK-тайтлбар (лише при client-декораціях). Для KDE зазвичай не потрібен.
+gtk-titlebar = false
 
-# Не показувати смугу прокручування
-scrollbar = never
+# Тема вікна: auto | system | light | dark | ghostty
+window-theme = auto
 
-# Відступи всередині вікна
-window-padding-x = 10
-window-padding-y = 8
+# Розташування вкладок: top | bottom | left | right | hidden
+gtk-tabs-location = top
 
-# ------------------------------------------------------------
-# ПОВЕДІНКА
-# ------------------------------------------------------------
+# Відступи всередині вікна, px.
+window-padding-x = 8
+window-padding-y = 6
 
-# Показувати підтвердження перед закриттям термінала
-confirm-close-surface = true
+# Вирівнювати відступи, щоб символи не обрізались по краях.
+window-padding-balance = true
 
-# Зберігати вміст термінала під час зміни розміру вікна
+# Початковий розмір вікна (у клітинках). Задавати разом.
+window-width = 110
+window-height = 30
+
+# Нове вікно/вкладка/спліт відкривається в тій самій теці.
 window-inherit-working-directory = true
 
-# Відкривати нові вкладки в поточному робочому каталозі
-working-directory = inherit
+# Позиція нової вкладки: current | end
+window-new-tab-position = current
+
+# Заголовок вікна (за замовчуванням формує шелл-інтеграція).
+# title = "Terminal"
+
+# Вимкнути libadwaita-стилізацію GTK (якщо хочеш менше «GNOME-вигляду»).
+# gtk-adwaita = false
 
 # ------------------------------------------------------------
-# КЛАВІАТУРНІ СКОРОЧЕННЯ
+#  КУРСОР
+# ------------------------------------------------------------
+# Форма: block | bar | underline | block_hollow
+cursor-style = bar
+
+# Блимання: true | false (порожньо = залежить від програми/шелла).
+cursor-style-blink = true
+
+# Колір курсору (за замовчуванням з теми).
+# cursor-color = #f5e0dc
+
+# Не перекривати налаштування курсору з програм (vim, tmux тощо).
+# shell-integration-features = no-cursor
+
+# ------------------------------------------------------------
+#  ШЕЛЛ
+# ------------------------------------------------------------
+# Запускати певний шелл (за замовчуванням береться $SHELL).
+# command = /usr/bin/fish
+
+# Інтеграція з шеллом: detect | none | bash | zsh | fish | elvish | nushell
+shell-integration = detect
+
+# Фічі інтеграції (через кому; no-<фіча> вимикає):
+#   cursor : форма курсору залежно від режиму
+#   sudo   : зберігати terminfo при sudo
+#   title  : оновлювати заголовок вікна
+shell-integration-features = cursor,sudo,title
+
+# ------------------------------------------------------------
+#  МИША, БУФЕР ОБМІНУ, ПРОКРУТКА
+# ------------------------------------------------------------
+# Ховати курсор миші під час набору тексту.
+mouse-hide-while-typing = true
+
+# Копіювати виділене автоматично:
+#   false     : вимкнено
+#   true      : у «selection»-буфер (середня кнопка миші, як у X11)
+#   clipboard : і в системний буфер (ctrl+v)
+copy-on-select = clipboard
+
+# Дозволи програмам читати/писати буфер: ask | allow | deny
+clipboard-read = ask
+clipboard-write = allow
+
+# Попереджати при вставці небезпечного тексту (напр. з \n).
+clipboard-paste-protection = true
+
+# Обсяг історії прокрутки, у байтах (10000000 ≈ 10 МБ).
+scrollback-limit = 10000000
+
+# ------------------------------------------------------------
+#  ПОВЕДІНКА
+# ------------------------------------------------------------
+# Підтверджувати закриття, якщо виконується процес:
+#   true (за замовчуванням: лише якщо є процес) | false | always
+confirm-close-surface = true
+
+# Закривати застосунок після закриття останнього вікна.
+quit-after-last-window-closed = true
+
+# Одне вікно/процес для всіх запусків (швидший старт наступних вікон).
+gtk-single-instance = true
+
+# Приглушувати неактивні спліти: 0.15 .. 1.0 (1.0 = не приглушувати).
+unfocused-split-opacity = 0.8
+
+# Показувати розмір вікна при зміні: always | never | after-first
+resize-overlay = never
+
+# ------------------------------------------------------------
+#  ГАРЯЧІ КЛАВІШІ
+#  Формат: keybind = <комбінація>=<дія>
+#  Модифікатори: ctrl, shift, alt, super
+#  Перелік дій: ghostty +list-actions
 # ------------------------------------------------------------
 
-# Нова вкладка
+# --- Вкладки ---
 keybind = ctrl+shift+t=new_tab
+# keybind = ctrl+tab=next_tab
+# keybind = ctrl+shift+tab=previous_tab
+# keybind = alt+1=goto_tab:1
+# keybind = alt+2=goto_tab:2
+# keybind = alt+3=goto_tab:3
+# keybind = alt+4=goto_tab:4
 
-# Закрити поточну вкладку
-keybind = ctrl+shift+w=close_surface
+# --- Спліти ---
+keybind = ctrl+shift+d=new_split:right
+keybind = ctrl+shift+e=new_split:down
+# Навігація між спліттами:
+keybind = ctrl+alt+left=goto_split:left
+keybind = ctrl+alt+right=goto_split:right
+keybind = ctrl+alt+up=goto_split:up
+keybind = ctrl+alt+down=goto_split:down
+# Змінити розмір спліту (на 40 px):
+keybind = ctrl+alt+shift+left=resize_split:left,40
+keybind = ctrl+alt+shift+right=resize_split:right,40
+keybind = ctrl+alt+shift+up=resize_split:up,40
+keybind = ctrl+alt+shift+down=resize_split:down,40
+# Розгорнути поточний спліт на все вікно / повернути назад:
+keybind = ctrl+shift+z=toggle_split_zoom
+# Вирівняти розміри всіх спліттів:
+keybind = ctrl+shift+equal=equalize_splits
 
-# Перемикання між вкладками
-keybind = ctrl+tab=next_tab
-keybind = ctrl+shift+tab=previous_tab
-
-# Збільшення та зменшення шрифту
-keybind = ctrl+plus=increase_font_size:1
+# --- Шрифт ---
+keybind = ctrl+equal=increase_font_size:1
 keybind = ctrl+minus=decrease_font_size:1
-keybind = ctrl+zero=reset_font_size
+keybind = ctrl+0=reset_font_size
 
-# Перемикання повноекранного режиму
-keybind = ctrl+shift+f=toggle_fullscreen
-
-# Перезавантаження конфігурації
+# --- Різне ---
+# Очистити екран і історію:
+keybind = ctrl+shift+k=clear_screen
+# Перезавантажити конфіг:
 keybind = ctrl+shift+comma=reload_config
+# Вимкнути комбінацію, що йде за замовчуванням:
+# keybind = ctrl+shift+n=unbind
+
+# ------------------------------------------------------------
+#  ПІДКЛЮЧЕННЯ ІНШИХ ФАЙЛІВ (необов'язково)
+# ------------------------------------------------------------
+# Дозволяє розбити конфіг на частини. «?» означає: не помилятись, якщо файлу немає.
+# config-file = ?~/.config/ghostty/local.conf
 
 # >>> themes_manager >>>
 theme = themes-manager-mcmojave-dark
