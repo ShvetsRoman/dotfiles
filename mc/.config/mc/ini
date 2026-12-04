@@ -142,5 +142,5 @@ simple_swap=false
 [Panelize]
 Знайти програми з бітами SUID/SGID=find . \\( \\( -perm -04000 -a -perm /011 \\) -o \\( -perm -02000 -a -perm /01 \\) \\) -print
 Змінені файли git=git ls-files --modified
-Знайти оригінали (*.orig) після команди patch=find . -name \\*.orig -print
 Знайти коректури, відкинуті командою patch=find . -name \\*.rej -print
+Знайти оригінали (*.orig) після команди patch=find . -name \\*.orig -print
