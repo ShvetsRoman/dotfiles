@@ -17,6 +17,7 @@ backups/
 !.env.example
 *.pem
 *.key
+service.json
 
 # Системні файли
 .DS_Store
