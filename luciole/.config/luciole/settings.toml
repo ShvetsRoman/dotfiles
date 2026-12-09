@@ -2,19 +2,21 @@ schema_version = 1
 
 [browser]
 accessed_column_width = 160
+always_show_full_path = true
 always_show_tab_bar = false
 chooser_grid_icon_size = 80
 created_column_width = 160
-density = "comfortable"
 filename_truncation = "end"
 grid_icon_size = 80
 group_column_width = 80
 location_column_width = 260
 modified_column_width = 170
 name_column_width = 350
+operations_button = "busy"
 owner_column_width = 80
 permissions_column_width = 70
 preview_width = 300
+remember_recent = false
 show_drives = false
 show_folder_in_title = false
 show_group_column = true
