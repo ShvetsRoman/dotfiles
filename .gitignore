@@ -17,7 +17,24 @@ backups/
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+*.secret
 service.json
+auth.json
+*.netrc
+.npmrc
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+
+# Залежності
+node_modules/
+
+# Python-кеш
+__pycache__/
+*.pyc
 
 # Системні файли
 .DS_Store
