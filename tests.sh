@@ -13,6 +13,11 @@ fail() {
     printf '[ПОМИЛКА] %s\n' "$1" >&2
     exit 1
 }
+SKIP_COUNT=0
+skip() {
+    printf '[ПРОПУЩЕНО] %s\n' "$1"
+    SKIP_COUNT=$((SKIP_COUNT + 1))
+}
 
 # Перевіряємо, що запуск без аргументів показує коротку, а --help — повну довідку.
 short_help=$("$DOTM")
@@ -152,6 +157,18 @@ run link odd
 [[ -L "$H/.config/test/file with spaces" ]] || fail 'space filename'
 pass 'NUL-safe paths'
 
+# Ім’я з новим рядком і пакет із початковим дефісом (через --) теж працюють.
+printf 'nl' >"$R/odd/.config/test/$'line\nbreak'"
+run link odd >/dev/null
+[[ -L "$H/.config/test/$'line\nbreak'" ]] || fail 'newline filename'
+mkdir -p "$R/-dashpkg/.config/dash"
+printf 'dash\n' >"$R/-dashpkg/.config/dash/file"
+run link -- -dashpkg >/dev/null
+[[ -L "$H/.config/dash/file" ]] || fail 'leading-dash package link'
+run unlink -- -dashpkg >/dev/null
+[[ ! -e "$H/.config/dash/file" ]] || fail 'leading-dash package unlink'
+pass 'newline filenames and leading-dash packages'
+
 # Dry-run не повинен змінювати файлову систему.
 rm -f "$H/.config/test/file with spaces"
 dry_out=$(run -n link odd 2>&1)
@@ -222,7 +239,7 @@ if command -v unshare >/dev/null 2>&1 && unshare -r -m true 2>/dev/null; then
     printf 'root-repo\n' >"$NS_ROOT/repo/rootpkg/.config/rootpkg/file"
 
     if ! unshare -r -m bash -c 'mount --bind "$1" /root' _ "$NS_ROOT" 2>/dev/null; then
-        printf '[ПРОПУЩЕНО] root confinement (bind mount недоступний)\n'
+        skip 'root confinement (bind mount недоступний)'
     else
         # link під root не може використовувати репозиторій поза /root.
         if link_err=$(unshare -r -m env -u DOTM_TARGET -u DOTM_BACKUP -u DOTM_ALLOW_ROOT \
@@ -338,7 +355,7 @@ if command -v unshare >/dev/null 2>&1 && unshare -r -m true 2>/dev/null; then
         pass 'DOTM_ALLOW_ROOT bypasses the root sandbox'
     fi
 else
-    printf '[ПРОПУЩЕНО] root confinement (unshare недоступний)\n'
+    skip 'root confinement (unshare недоступний)'
 fi
 
 # Status без назви пакета перевіряє всі пакети.
@@ -394,6 +411,30 @@ expected_unlink=$(printf '%s\n' \
 [[ "$unlink_sorted" == "$expected_unlink" ]] || fail "unlink output is not sorted: $unlink_sorted"
 pass 'link, unlink and explicit status sort packages alphabetically'
 
+# Дубльовані явні пакети обробляються один раз, у тому самому алфавітному порядку.
+dup_status=$(DOTFILES_DIR="$ST_R" DOTM_TARGET="$ST_H" DOTM_BACKUP="$T/status-sort-backup" \
+    "$DOTM" --no-color status zeta Alpha zeta beta) || fail "duplicate status failed: $dup_status"
+[[ "$dup_status" == "$expected_status" ]] || fail "duplicate explicit packages were not deduped: $dup_status"
+pass 'duplicate explicit packages are processed once'
+
+# status бере спільний лок: паралельний shared holder не блокує status, але блокує link.
+LOCK_RUN="$T/lock-run"
+mkdir -p "$LOCK_RUN"
+lock_id=$(printf '%s' "$ST_R" | cksum)
+lock_id=${lock_id%% *}
+lockfile="$LOCK_RUN/dotm-${UID}-${lock_id}.lock"
+( flock -s "$lockfile" sleep 2 ) & lock_holder=$!
+sleep 0.3
+XDG_RUNTIME_DIR="$LOCK_RUN" DOTFILES_DIR="$ST_R" DOTM_TARGET="$ST_H" \
+    DOTM_BACKUP="$T/lock-backup" "$DOTM" --no-color status beta >/dev/null ||
+    fail 'status did not accept a shared lock'
+if XDG_RUNTIME_DIR="$LOCK_RUN" DOTFILES_DIR="$ST_R" DOTM_TARGET="$ST_H" \
+    DOTM_BACKUP="$T/lock-backup" "$DOTM" link beta >/dev/null 2>&1; then
+    fail 'link succeeded while a shared lock was held'
+fi
+wait "$lock_holder" || true
+pass 'status uses a shared lock incompatible with link'
+
 # add сортує як аргументи, так і файли всередині розгорнутих каталогів.
 ADD_R="$T/add-sort-repo"
 ADD_H="$T/add-sort-home"
@@ -416,6 +457,81 @@ expected_add=$(printf '%s\n' \
     "dotm: створено символічне посилання: $ADD_H/.local/share/fonts/f -> $ADD_R/fonts/.local/share/fonts/f")
 [[ "$add_sorted" == "$expected_add" ]] || fail "add output is not sorted: $add_sorted"
 pass 'add sorts paths and expanded files alphabetically'
+
+# Регресії аудиту 0–3: HOME не потрібен для довідки/версії, звітні команди
+# толерантні до відсутнього TARGET, BACKUP не чіпає чужі права, add відхиляє
+# шляхи, що зводяться до самого TARGET, а невідомі опції називаються прямо.
+home_unset_version=$(env -u HOME -u DOTM_TARGET -u DOTM_BACKUP "$DOTM" -V) ||
+    fail "version failed without HOME: $home_unset_version"
+grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$home_unset_version" || fail 'version without HOME is malformed'
+home_unset_help=$(env -u HOME -u DOTM_TARGET -u DOTM_BACKUP "$DOTM" --help) ||
+    fail "help failed without HOME: $home_unset_help"
+grep -Fq 'ВИКОРИСТАННЯ' <<<"$home_unset_help" || fail 'help without HOME is incomplete'
+pass 'help and version do not require HOME'
+
+MISS_TARGET="$T/no-such-target"
+where_missing=$(DOTFILES_DIR="$R" DOTM_TARGET="$MISS_TARGET" DOTM_BACKUP="$T/backup" "$DOTM" where) ||
+    fail "where failed for a missing TARGET: $where_missing"
+grep -Fq "TARGET=$MISS_TARGET" <<<"$where_missing" || fail 'where did not show the missing TARGET path'
+list_missing=$(DOTFILES_DIR="$R" DOTM_TARGET="$MISS_TARGET" DOTM_BACKUP="$T/backup" "$DOTM" list) ||
+    fail "list failed for a missing TARGET: $list_missing"
+grep -Fxq 'editor' <<<"$list_missing" || fail 'list output missing editor package'
+if doctor_missing=$(DOTFILES_DIR="$R" DOTM_TARGET="$MISS_TARGET" DOTM_BACKUP="$T/backup" \
+    "$DOTM" --no-color doctor 2>&1); then
+    fail 'doctor succeeded with a missing TARGET'
+fi
+grep -Fq '[ПОМИЛКА] Цільовий каталог:' <<<"$doctor_missing" || fail 'doctor did not report the missing TARGET'
+grep -Fq 'Репозиторій:' <<<"$doctor_missing" || fail 'doctor report is incomplete for a missing TARGET'
+pass 'doctor, where and list tolerate a missing TARGET'
+
+BK_R="$T/backup-audit-repo"
+BK_H="$T/backup-audit-home"
+BK_BACKUP="$T/backup-audit-dir"
+mkdir -p "$BK_R/pkg/.config/pkg" "$BK_H/.config/pkg" "$BK_BACKUP"
+chmod 755 -- "$BK_BACKUP"
+printf 'repo\n' >"$BK_R/pkg/.config/pkg/file"
+printf 'conflict\n' >"$BK_H/.config/pkg/file"
+DOTFILES_DIR="$BK_R" DOTM_TARGET="$BK_H" DOTM_BACKUP="$BK_BACKUP" "$DOTM" -b link pkg >/dev/null ||
+    fail 'backup permission fixture link failed'
+[[ $(stat -c %a -- "$BK_BACKUP") == 755 ]] || fail 'dotm chmodded a pre-existing BACKUP directory'
+[[ -f "$BK_BACKUP/pkg/.config/pkg/file" ]] || fail 'backup copy missing in the custom BACKUP directory'
+if DOTFILES_DIR="$BK_R" DOTM_TARGET="$BK_H" DOTM_BACKUP="$BK_H" "$DOTM" link pkg >/dev/null 2>&1; then
+    fail 'BACKUP equal to TARGET accepted'
+fi
+pass 'BACKUP scope is validated and pre-existing permissions are preserved'
+
+DOT_R="$T/add-dot-repo"
+DOT_H="$T/add-dot-home"
+mkdir -p "$DOT_R" "$DOT_H/.config" "$T/add-dot-run"
+printf 'x\n' >"$DOT_H/.config/file"
+dot_run() {
+    HOME="$DOT_H" XDG_RUNTIME_DIR="$T/add-dot-run" DOTFILES_DIR="$DOT_R" \
+        DOTM_TARGET="$DOT_H" DOTM_BACKUP="$T/add-dot-backup" "$DOTM" "$@"
+}
+if dot_run -d add dotpkg . >/dev/null 2>&1; then fail 'add accepted TARGET itself via dot'; fi
+[[ ! -e "$DOT_R/dotpkg" ]] || fail 'refused dot add created a package'
+if dot_run -d add dotpkg "$DOT_H/.config/file/.." >/dev/null 2>&1; then
+    fail 'add accepted a dot-dot path resolving to TARGET'
+fi
+if dot_run add wholehome "$DOT_H" >/dev/null 2>&1; then fail 'add accepted absolute TARGET'; fi
+[[ ! -e "$DOT_R/wholehome" ]] || fail 'refused whole-home add created a package'
+pass 'add refuses dot components resolving to TARGET'
+
+NF_R="$T/nofold-empty-repo"
+NF_H="$T/nofold-empty-home"
+mkdir -p "$NF_R/pkg/.config/app" "$NF_H"
+printf 'app\n' >"$NF_R/pkg/.config/app/file"
+DOTM_NOFOLD='' DOTFILES_DIR="$NF_R" DOTM_TARGET="$NF_H" DOTM_BACKUP="$T/nofold-empty-backup" \
+    "$DOTM" -d link pkg >/dev/null || fail 'empty DOTM_NOFOLD link failed'
+[[ -L "$NF_H/.config" && $(readlink -- "$NF_H/.config") == "$NF_R/pkg/.config" ]] ||
+    fail 'empty DOTM_NOFOLD did not disable default containers'
+pass 'empty DOTM_NOFOLD disables default containers'
+
+if unknown_err=$(run --bogus link editor 2>&1); then fail 'unknown option accepted'; fi
+grep -Fq 'невідома опція: --bogus' <<<"$unknown_err" || fail 'unknown option error is not clear'
+if unknown_err=$(run link --bogus 2>&1); then fail 'unknown trailing option accepted'; fi
+grep -Fq 'невідома опція: --bogus' <<<"$unknown_err" || fail 'unknown trailing option error is not clear'
+pass 'unknown options are rejected clearly'
 
 # Під час запуску через symlink dotm має знаходити справжній каталог репозиторію.
 mkdir -p "$T/bin"
@@ -458,6 +574,9 @@ grep -Eq '^\[(ПІДКЛЮЧЕНО|КОНФЛІКТ|ВІДСУТНЄ)\] ' <<<"$l
 doctor=$(run --no-color doctor || true)
 grep -Fq 'Репозиторій:' <<<"$doctor" || fail 'doctor output is not Ukrainian'
 grep -Fq 'Цільовий каталог:' <<<"$doctor" || fail 'doctor target label is not Ukrainian'
+doctor_deps=$(printf '%s\n' "$doctor" | grep -E '^\[(Є|НЕМАЄ)\] ' | cut -d' ' -f2-)
+expected_doctor_deps=$(printf '%s\n' awk basename bash cat chmod cksum date dirname find flock ln mkdir mktemp mv readlink realpath rm rmdir sort)
+[[ "$doctor_deps" == "$expected_doctor_deps" ]] || fail "doctor utility list is not sorted/complete: $doctor_deps"
 pass 'українська локалізація статусу та doctor'
 
 # Кольори можна примусово ввімкнути або вимкнути; NO_COLOR має пріоритет.
@@ -506,4 +625,11 @@ actual_sorted=$(sort_run list)
 [[ "$actual_sorted" == "$expected_sorted" ]] || fail "package list is not alphabetically sorted: $actual_sorted"
 pass 'алфавітне сортування списку пакетів без урахування регістру'
 
-printf '\nУсі тести пройшли успішно.\n'
+if ((SKIP_COUNT)) && [[ ${DOTM_REQUIRE_ROOT_TESTS:-0} == 1 ]]; then
+    fail "пропущено тестів: $SKIP_COUNT (DOTM_REQUIRE_ROOT_TESTS=1)"
+fi
+if ((SKIP_COUNT)); then
+    printf '\nУсі тести пройшли успішно (пропущено: %s).\n' "$SKIP_COUNT"
+else
+    printf '\nУсі тести пройшли успішно.\n'
+fi

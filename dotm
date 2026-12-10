@@ -2,15 +2,25 @@
 # dotm — менеджер користувацьких конфігурацій без сторонніх менеджерів і manifest.
 # Репозиторій має дзеркальну структуру HOME: кожен каталог першого рівня є пакетом.
 # Скрипт навмисно не створює службових manifest-файлів усередині репозиторію.
+# Потрібен Bash >= 4.4: nameref, mapfile і порожні масиви під set -u.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+    printf '%s\n' 'dotm: помилка: потрібен Bash >= 4.4' >&2
+    exit 1
+fi
 set -Eeuo pipefail
 IFS=$'\n\t'
 
 # Версія скрипта; оновлюється разом із релізом.
-VERSION='0.2.3'
+VERSION='0.3.0'
 readonly VERSION
 # Визначаємо справжнє розташування скрипта, навіть якщо його запускають через символічне посилання.
 SOURCE_PATH=${BASH_SOURCE[0]}
+SOURCE_LINK_DEPTH=0
 while [[ -L $SOURCE_PATH ]]; do
+    ((++SOURCE_LINK_DEPTH <= 40)) || {
+        printf '%s\n' 'dotm: помилка: забагато символічних посилань у шляху до скрипта' >&2
+        exit 1
+    }
     SOURCE_DIR=$(cd -P -- "$(dirname -- "$SOURCE_PATH")" && pwd)
     SOURCE_LINK=$(readlink -- "$SOURCE_PATH")
     [[ $SOURCE_LINK = /* ]] && SOURCE_PATH=$SOURCE_LINK || SOURCE_PATH="$SOURCE_DIR/$SOURCE_LINK"
@@ -29,8 +39,10 @@ TARGET_EXPLICIT=0
 TARGET="${DOTM_TARGET:-}"
 if [[ -n $TARGET ]]; then
     TARGET_EXPLICIT=1
-else
+elif [[ -n ${HOME:-} ]]; then
     TARGET="$HOME"
+else
+    TARGET=""
 fi
 # Каталог для резервних копій конфліктів.
 # Якщо шлях не задано або він порожній — формуємо каталог із часовою міткою.
@@ -38,8 +50,10 @@ BACKUP_EXPLICIT=0
 BACKUP="${DOTM_BACKUP:-}"
 if [[ -n $BACKUP ]]; then
     BACKUP_EXPLICIT=1
-else
+elif [[ -n ${HOME:-} ]]; then
     BACKUP="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+else
+    BACKUP=""
 fi
 # Прапорці поточного запуску; значення встановлюються під час розбору CLI.
 DRY_RUN=0
@@ -60,10 +74,13 @@ REPLACE_CONFLICT=0
 # Стан команди add/extend: каталог пакета та чи дозволено його створити.
 ADD_PKGDIR=''
 ADD_CREATE=0
+ADD_PKGROOT=''
+ROOT_HOME=''
 TMP_FILES=()
 # Кольори автоматично вимикаються для перенаправленого виводу та за NO_COLOR.
 COLOR_MODE=${DOTM_COLOR:-auto}
-COLOR_ENABLED=0
+COLOR_ENABLED_OUT=0
+COLOR_ENABLED_ERR=0
 # Кольорові префікси та лейбли. Ініціалізуються простим текстом, а init_colors
 # перераховує їх один раз, якщо кольори ввімкнено (замість $(paint …) на кожен рядок).
 LOG_PREFIX='dotm:'
@@ -75,6 +92,11 @@ PREVIEW_LABEL='[попередній перегляд]'
 LABEL_OK='[ПІДКЛЮЧЕНО]'
 LABEL_CONFLICT='[КОНФЛІКТ]'
 LABEL_MISSING='[ВІДСУТНЄ]'
+DOTM_LABEL='dotm'
+DOCTOR_YES='[Є]'
+DOCTOR_NO='[НЕМАЄ]'
+DOCTOR_GOOD='[ДОБРЕ]'
+DOCTOR_BAD='[ПОМИЛКА]'
 
 # Єдиний редагований список виключень для елементів першого рівня репозиторію.
 # Тут немає прихованих правил: усе, що треба пропускати, має бути явно перелічене.
@@ -99,16 +121,18 @@ NOFOLD=()
 # Завантажуємо перелік контейнерів із newline-separated змінної середовища.
 # Перевіряємо, що кожен запис є відносним шляхом без переходу до батьківського каталогу.
 load_nofold() {
-    local raw=${DOTM_NOFOLD-}
-    if [[ -z $raw ]]; then
+    # Не задано взагалі — типові контейнери; задано порожнім — без контейнерів.
+    if [[ ! -v DOTM_NOFOLD ]]; then
         NOFOLD=("${DEFAULT_NOFOLD[@]}")
         return
     fi
-    # DOTM_NOFOLD: newline-separated relative paths; empty lines ignored.
+    local raw=$DOTM_NOFOLD line
+    [[ -n $raw ]] || return 0
     while IFS= read -r line; do
-        [[ -z $line ]] && continue
+        [[ -n $line ]] || continue
         line=${line#./}
         line=${line%/}
+        [[ -n $line ]] || continue
         [[ $line != /* && $line != .. && $line != ../* && $line != */../* && $line != */.. ]] || {
             die "некоректний шлях DOTM_NOFOLD: $line"
         }
@@ -192,6 +216,8 @@ usage_full() {
 
   doctor
       Перевірити системні утиліти, доступ до каталогів і структуру репозиторію.
+      Відсутній репозиторій або цільовий каталог не переривають перевірку:
+      вони показуються як помилки у звіті.
 
 ГЛОБАЛЬНІ ОПЦІЇ
 Опції можна розміщувати до або після назви команди.
@@ -292,40 +318,51 @@ usage_full() {
 
 USAGE
 }
-# Додає ANSI-код до тексту лише за ввімкненого кольорового режиму.
-paint() {
-    local code=$1 value=$2
-    if ((COLOR_ENABLED)); then printf '\033[%sm%s\033[0m' "$code" "$value"; else printf '%s' "$value"; fi
+# Додає ANSI-код до тексту, якщо відповідний потік кольоровий.
+paint_mode() {
+    local enabled=$1 code=$2 value=$3
+    if ((enabled)); then printf '\033[%sm%s\033[0m' "$code" "$value"; else printf '%s' "$value"; fi
 }
-# Перераховує кольорові префікси та лейбли відповідно до COLOR_ENABLED.
+paint() { paint_mode "$COLOR_ENABLED_OUT" "$1" "$2"; }
+# Перераховує кольорові префікси та лейбли відповідно до потоків stdout/stderr.
 set_color_tokens() {
     LOG_PREFIX="$(paint '1;36' 'dotm:')"
     OK_PREFIX="$(paint '1;32' 'dotm:')"
     NOTICE_PREFIX="$(paint '1;33' 'dotm:')"
-    WARN_PREFIX="$(paint '1;33' 'dotm: попередження:')"
-    ERR_PREFIX="$(paint '1;31' 'dotm: помилка:')"
+    WARN_PREFIX="$(paint_mode "$COLOR_ENABLED_ERR" '1;33' 'dotm: попередження:')"
+    ERR_PREFIX="$(paint_mode "$COLOR_ENABLED_ERR" '1;31' 'dotm: помилка:')"
     PREVIEW_LABEL="$(paint '1;36' '[попередній перегляд]')"
     LABEL_OK="$(paint '1;32' '[ПІДКЛЮЧЕНО]')"
     LABEL_CONFLICT="$(paint '1;33' '[КОНФЛІКТ]')"
     LABEL_MISSING="$(paint '1;31' '[ВІДСУТНЄ]')"
+    DOTM_LABEL="$(paint '1;36' 'dotm')"
+    DOCTOR_YES="$(paint '1;32' '[Є]')"
+    DOCTOR_NO="$(paint '1;31' '[НЕМАЄ]')"
+    DOCTOR_GOOD="$(paint '1;32' '[ДОБРЕ]')"
+    DOCTOR_BAD="$(paint '1;31' '[ПОМИЛКА]')"
 }
-# Визначаємо, чи підтримує поточний вивід ANSI-кольори.
+# Визначаємо окремо для stdout і stderr, чи підтримує потік ANSI-кольори.
 init_colors() {
-    if [[ -n ${NO_COLOR:-} ]]; then
-        COLOR_ENABLED=0
-        set_color_tokens
-        return
+    COLOR_ENABLED_OUT=0
+    COLOR_ENABLED_ERR=0
+    if [[ -z ${NO_COLOR:-} ]]; then
+        case $COLOR_MODE in
+            always)
+                COLOR_ENABLED_OUT=1
+                COLOR_ENABLED_ERR=1
+                ;;
+            never) ;;
+            auto)
+                if [[ ${TERM:-dumb} != dumb ]]; then
+                    [[ -t 1 ]] && COLOR_ENABLED_OUT=1
+                    [[ -t 2 ]] && COLOR_ENABLED_ERR=1
+                fi
+                ;;
+            *)
+                die "DOTM_COLOR має бути auto, always або never: $COLOR_MODE"
+                ;;
+        esac
     fi
-    case $COLOR_MODE in
-        always) COLOR_ENABLED=1 ;;
-        never) COLOR_ENABLED=0 ;;
-        auto)
-            if [[ ${TERM:-dumb} != dumb && (-t 1 || -t 2) ]]; then COLOR_ENABLED=1; else COLOR_ENABLED=0; fi
-            ;;
-        *)
-            die "DOTM_COLOR має бути auto, always або never: $COLOR_MODE"
-            ;;
-    esac
     set_color_tokens
 }
 # Єдині функції повідомлень, щоб усі команди мали однаковий формат виводу.
@@ -335,13 +372,14 @@ init_colors() {
 # warn   — перешкода, часткова невдача чи безпечне пропущення.
 # plan   — дія, яку буде виконано в режимі попереднього перегляду.
 # die    — фатальна помилка.
-log() { printf '%s %s\n' "$LOG_PREFIX" "$*"; }
-notice() { printf '%s %s\n' "$NOTICE_PREFIX" "$*"; }
-ok() { printf '%s %s\n' "$OK_PREFIX" "$*"; }
-warn() { printf '%s %s\n' "$WARN_PREFIX" "$*" >&2; }
+log() { local IFS=' '; printf '%s %s\n' "$LOG_PREFIX" "$*"; }
+notice() { local IFS=' '; printf '%s %s\n' "$NOTICE_PREFIX" "$*"; }
+ok() { local IFS=' '; printf '%s %s\n' "$OK_PREFIX" "$*"; }
+warn() { local IFS=' '; printf '%s %s\n' "$WARN_PREFIX" "$*" >&2; }
 # Позначає дію, яку буде виконано в режимі попереднього перегляду.
-plan() { log "$PREVIEW_LABEL $*"; }
+plan() { local IFS=' '; log "$PREVIEW_LABEL $*"; }
 die() {
+    local IFS=' '
     printf '%s %s\n' "$ERR_PREFIX" "$*" >&2
     exit 1
 }
@@ -363,7 +401,7 @@ canon_existing_dir() {
 canon_entry() {
     # Батьківські компоненти розкриваємо, але останній компонент зберігаємо як є,
     # навіть якщо він є символічним посиланням: add має переносити сам символічне посилання, а не його ціль.
-    local p=$1 parent base
+    local p=$1 parent base grand
     [[ $p = /* ]] || p="$PWD/$p"
     parent=$(dirname -- "$p")
     base=$(basename -- "$p")
@@ -372,6 +410,17 @@ canon_entry() {
         parent=$(dirname -- "$parent")
     done
     parent=$(canon_existing_dir "$parent") || return 1
+    # Точкові останні компоненти нормалізуємо до фізичного каталогу.
+    if [[ $base == '.' ]]; then
+        printf '%s\n' "$parent"
+        return 0
+    fi
+    if [[ $base == '..' ]]; then
+        grand=${parent%/*}
+        [[ -n $grand ]] || grand=/
+        printf '%s\n' "$grand"
+        return 0
+    fi
     printf '%s/%s\n' "${parent%/}" "$base"
 }
 
@@ -421,11 +470,15 @@ sort_array() {
 
 # Визначає домашній каталог root за passwd, а не за успадкованим HOME.
 # Це важливо для sudo -s / sudo ./dotm, де HOME може залишитися користувацьким.
-root_home_dir() {
+ensure_root_home() {
+    [[ -n $ROOT_HOME ]] && return 0
     local home
     home=$(awk -F: '$3 == 0 { print $6; exit }' /etc/passwd 2>/dev/null) || home=''
     [[ -n $home ]] || home=/root
-    canon_existing_dir "$home"
+    ROOT_HOME=$(canon_existing_dir "$home")
+}
+root_home_dir() {
+    ensure_root_home && printf '%s\n' "$ROOT_HOME"
 }
 
 # Для root типово підставляємо саме /root замість успадкованого HOME.
@@ -434,8 +487,8 @@ root_home_dir() {
 apply_root_defaults() {
     ((EUID == 0)) || return 0
     [[ ${DOTM_ALLOW_ROOT:-0} == 1 ]] && return 0
-    local root_home
-    root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
+    ensure_root_home || die 'не вдалося визначити домашній каталог root'
+    local root_home=$ROOT_HOME
     if ((! TARGET_EXPLICIT)); then TARGET="$root_home"; fi
     if ((! BACKUP_EXPLICIT)); then
         BACKUP="$root_home/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
@@ -448,8 +501,8 @@ apply_root_defaults() {
 require_root_sandbox() {
     ((EUID == 0)) || return 0
     [[ ${DOTM_ALLOW_ROOT:-0} == 1 ]] && return 0
-    local root_home
-    root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
+    ensure_root_home || die 'не вдалося визначити домашній каталог root'
+    local root_home=$ROOT_HOME
     is_within "$TARGET" "$root_home" ||
         die "root: зміни дозволені лише в $root_home; TARGET=$TARGET (обхід: DOTM_ALLOW_ROOT=1)"
     is_within "$BACKUP" "$root_home" ||
@@ -461,24 +514,19 @@ require_root_sandbox() {
 # Тримаємо тимчасові файли root у /root, щоб навіть службові записи не виходили назовні.
 prepare_root_tmpdir() {
     ((EUID == 0)) || return 0
-    local root_home tmpdir phys
-    root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
-    tmpdir="$root_home/.cache/dotm/tmp"
-    phys=$(nearest_parent_phys "$tmpdir") || die 'не вдалося перевірити TMPDIR для root'
-    is_within "$phys" "$root_home" ||
-        die "root: TMPDIR виходить за $root_home: $tmpdir"
-    [[ ! -L $tmpdir ]] || die "root: TMPDIR є символічним посиланням: $tmpdir"
-    mkdir -p -- "$tmpdir" || die "не вдалося створити TMPDIR для root: $tmpdir"
-    phys=$(canon_existing_dir "$tmpdir") || die "не вдалося нормалізувати TMPDIR: $tmpdir"
-    is_within "$phys" "$root_home" ||
-        die "root: TMPDIR виходить за $root_home: $phys"
-    chmod 700 -- "$tmpdir" || die "не вдалося захистити TMPDIR: $tmpdir"
+    ensure_root_home || die 'не вдалося визначити домашній каталог root'
+    local tmpdir="$ROOT_HOME/.cache/dotm/tmp"
+    ensure_private_dir "$tmpdir" "$ROOT_HOME" always ||
+        die "не вдалося підготувати TMPDIR для root: $tmpdir"
     export TMPDIR="$tmpdir"
 }
 
 # Перевіряємо кореневі шляхи до будь-якої операції з файлами.
 # Це запобігає роботі, якщо репозиторій опинився всередині TARGET або навпаки.
 validate_roots() {
+    [[ -n $DOTFILES_DIR ]] || die 'не задано репозиторій (DOTFILES_DIR)'
+    [[ -n $TARGET ]] || die 'не задано цільовий каталог (HOME або DOTM_TARGET)'
+    [[ -n $BACKUP ]] || die 'не задано каталог резервних копій (DOTM_BACKUP)'
     [[ -d $DOTFILES_DIR ]] || die "репозиторій не знайдено: $DOTFILES_DIR"
     [[ -d $TARGET ]] || die "цільовий каталог не існує: $TARGET"
     DOTFILES_DIR=$(canon_existing_dir "$DOTFILES_DIR") || die 'не вдалося нормалізувати DOTFILES_DIR'
@@ -488,8 +536,38 @@ validate_roots() {
     [[ -w $DOTFILES_DIR && -r $DOTFILES_DIR ]] || die 'немає доступу до репозиторію'
     [[ -w $TARGET && -r $TARGET ]] || die 'немає доступу до TARGET'
     BACKUP=$(canon_path "$BACKUP") || die 'не вдалося нормалізувати BACKUP'
+    [[ $BACKUP != "$TARGET" ]] || die 'BACKUP не може збігатися з TARGET'
+    [[ $BACKUP != "$DOTFILES_DIR" ]] || die 'BACKUP не може збігатися з репозиторієм'
+    is_within "$TARGET" "$BACKUP" && die 'BACKUP не може бути предком TARGET'
+    is_within "$DOTFILES_DIR" "$BACKUP" && die 'BACKUP не може бути предком репозиторію'
     inside_repo "$BACKUP/.dotm-check" && die 'BACKUP не може бути всередині репозиторію'
     return 0
+}
+
+# М’яка канонізація для звітних команд: відсутній шлях не є фатальним.
+soft_path() {
+    local p=$1 out
+    [[ -n $p ]] || return 0
+    if [[ -d $p ]]; then
+        out=$(canon_existing_dir "$p") && printf '%s\n' "$out" && return 0
+    fi
+    out=$(canon_path "$p") && printf '%s\n' "$out" && return 0
+    printf '%s\n' "$p"
+}
+
+validate_roots_soft() {
+    DOTFILES_DIR=$(soft_path "$DOTFILES_DIR")
+    TARGET=$(soft_path "$TARGET")
+    BACKUP=$(soft_path "$BACKUP")
+    return 0
+}
+
+# Для list достатньо читабельного репозиторію; TARGET і BACKUP не потрібні.
+validate_repo_read() {
+    [[ -n $DOTFILES_DIR ]] || die 'не задано репозиторій (DOTFILES_DIR)'
+    [[ -d $DOTFILES_DIR ]] || die "репозиторій не знайдено: $DOTFILES_DIR"
+    [[ -r $DOTFILES_DIR ]] || die 'немає доступу до репозиторію'
+    DOTFILES_DIR=$(canon_existing_dir "$DOTFILES_DIR") || die 'не вдалося нормалізувати DOTFILES_DIR'
 }
 
 # Знаходить фізичний шлях найближчого наявного батьківського каталогу.
@@ -519,6 +597,25 @@ path_within_root() {
 inside_repo() { path_within_root "$1" "$DOTFILES_DIR"; }
 # Повертає успіх, якщо шлях після розкриття батьківських символічних посилань залишається в TARGET.
 inside_target() { path_within_root "$1" "$TARGET"; }
+
+# Створює або перевіряє приватний каталог (700).
+# Лист не може бути симлінком; якщо задано базу — фізичний шлях має залишатися в ній.
+# Режим chmod: always — завжди ставити 700; created — тільки для створеного нами каталогу.
+ensure_private_dir() {
+    local dir=$1 base=${2:-} chmod_mode=${3:-created} existed=0 phys
+    [[ -e $dir || -L $dir ]] && existed=1
+    [[ ! -L $dir ]] || return 1
+    if ((existed)); then [[ -d $dir ]] || return 1; fi
+    phys=$(nearest_parent_phys "$dir") || return 1
+    if [[ -n $base ]]; then is_within "$phys" "$base" || return 1; fi
+    mkdir -p -- "$dir" || return 1
+    phys=$(canon_existing_dir "$dir") || return 1
+    if [[ -n $base ]]; then is_within "$phys" "$base" || return 1; fi
+    if [[ $chmod_mode == always ]] || ((! existed)); then
+        chmod 700 -- "$dir" || return 1
+    fi
+    return 0
+}
 
 # Перевіряє, чи є відносний шлях контейнером, який не можна лінкувати цілком.
 is_nofold() {
@@ -560,14 +657,14 @@ packages() {
     PKGS=()
     tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
     TMP_FILES+=("$tmp")
-    if ! find "$DOTFILES_DIR" -mindepth 1 -maxdepth 1 -type d -print0 >"$tmp"; then die 'не вдалося прочитати список пакетів'; fi
+    if ! find "$DOTFILES_DIR" -mindepth 1 -maxdepth 1 -type d -print0 | LC_ALL=C sort -z -f >"$tmp"; then
+        die 'не вдалося прочитати список пакетів'
+    fi
     while IFS= read -r -d '' d; do
         # find -type d уже не повертає symlink-каталоги, тому достатньо перевірити IGNORE.
         name=${d##*/}
         is_ignored "$name" || PKGS+=("$name")
     done <"$tmp"
-    # Єдине місце сортування пакетів: усі команди бачать стабільний алфавітний порядок.
-    sort_array PKGS
 }
 
 # Заповнює ITEMS у порядку обходу дерева. У режимі каталогів обраний каталог
@@ -576,29 +673,35 @@ ITEMS=()
 # Обходить один пакет і визначає перелік об’єктів для link/unlink/status.
 # Стратегія selected використовується для link, detect — для розпізнавання вже створених лінків.
 walk_pkg() {
-    local pkg=$1 mode=$2 strategy=$3 root tmp p rel home dst q skip selected
+    local pkg=$1 mode=$2 strategy=$3 root tmp p rel home dst q sel_key skip
     root="$DOTFILES_DIR/$pkg"
     ITEMS=()
     tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
     TMP_FILES+=("$tmp")
-    if ! find "$root" -mindepth 1 -print0 >"$tmp"; then die "не вдалося прочитати пакет за допомогою find: $pkg"; fi
-    local -a selected_dirs=()
+    # Одне сортування на весь обхід: предок завжди перед нащадками (його шлях — префікс).
+    if ! find "$root" -mindepth 1 -print0 | LC_ALL=C sort -z -f >"$tmp"; then
+        die "не вдалося прочитати пакет за допомогою find: $pkg"
+    fi
+    local -A selected_set=()
     while IFS= read -r -d '' p; do
         rel=${p#"$DOTFILES_DIR/"}
         home=${rel#*/}
         dst="$TARGET/$home"
         # Не заходимо всередину каталогу, який уже обрано як одне цілісне символічне посилання.
         skip=0
-        q=$(dirname -- "$p")
+        q=${p%/*}
         while [[ $q != "$root" && $q != / ]]; do
-            for selected in "${selected_dirs[@]}"; do
-                [[ $q == "$root/$selected" ]] && {
-                    skip=1
-                    break
-                }
-            done
-            ((skip)) && break
-            q=$(dirname -- "$q")
+            sel_key=${q#"$root"/}
+            if [[ -n ${selected_set[$sel_key]:-} ]]; then
+                skip=1
+                break
+            fi
+            if [[ $q == */* ]]; then
+                q=${q%/*}
+                [[ -n $q ]] || q=/
+            else
+                q=/
+            fi
         done
         ((skip)) && continue
         if [[ -L $p || ! -d $p ]]; then
@@ -609,16 +712,13 @@ walk_pkg() {
             if [[ -L $dst ]]; then
                 # Точне символічне посилання вважаємо керованим; інше символічне посилання показуємо як конфлікт каталогу.
                 ITEMS+=("$rel")
-                selected_dirs+=("$home")
+                selected_set["$home"]=1
             fi
         elif [[ $mode == dir ]] && ! is_nofold "$home"; then
             ITEMS+=("$rel")
-            selected_dirs+=("$home")
+            selected_set["$home"]=1
         fi
     done <"$tmp"
-    # Сортуємо елементи пакета для всіх команд: link, unlink і status.
-    # Порядок безпечний, бо skip-логіка вже врахувала вибрані каталоги вище.
-    sort_array ITEMS
 }
 
 # Не дозволяємо двом процесам dotm одночасно змінювати той самий репозиторій.
@@ -628,40 +728,40 @@ lock() {
     command -v flock >/dev/null 2>&1 || die 'потрібна системна утиліта flock (util-linux)'
     # status лише читає TARGET; його lock і TMPDIR усе одно залишаються в /root.
     [[ $cmd == status ]] || require_root_sandbox
-    local lock_id lockdir lockfile root_home phys
+    local lock_id lockdir lockfile
     lock_id=$(printf '%s' "$DOTFILES_DIR" | cksum)
     lock_id=${lock_id%% *}
     if ((EUID == 0)); then
         # Для root lock завжди в /root, навіть якщо XDG_RUNTIME_DIR успадковано.
-        root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
-        lockdir="$root_home/.cache/dotm/locks"
-        phys=$(nearest_parent_phys "$lockdir") || die 'не вдалося перевірити каталог блокування'
-        is_within "$phys" "$root_home" ||
-            die "root: каталог блокування виходить за $root_home: $lockdir"
-        [[ ! -L $lockdir ]] || die "root: каталог блокування є символічним посиланням: $lockdir"
-        mkdir -p -- "$lockdir" || die 'не вдалося створити каталог блокування'
-        chmod 700 -- "$lockdir" || die 'не вдалося захистити каталог блокування'
-        phys=$(canon_existing_dir "$lockdir") || die 'не вдалося нормалізувати каталог блокування'
-        is_within "$phys" "$root_home" ||
-            die "root: каталог блокування виходить за $root_home: $phys"
+        ensure_root_home || die 'не вдалося визначити домашній каталог root'
+        lockdir="$ROOT_HOME/.cache/dotm/locks"
+        ensure_private_dir "$lockdir" "$ROOT_HOME" always ||
+            die 'не вдалося створити каталог блокування root'
     else
         lockdir="${XDG_RUNTIME_DIR:-}"
-        if [[ ! -d $lockdir || ! -O $lockdir || ! -w $lockdir ]]; then
-            lockdir="$HOME/.cache/dotm/locks"
-            mkdir -p -- "$lockdir" || die 'не вдалося створити каталог блокування'
-            chmod 700 -- "$lockdir" || die 'не вдалося захистити каталог блокування'
+        if [[ ! -d $lockdir || -L $lockdir || ! -O $lockdir || ! -w $lockdir ]]; then
+            lockdir="$TARGET/.cache/dotm/locks"
+            ensure_private_dir "$lockdir" "$TARGET" always ||
+                die 'не вдалося створити каталог блокування'
         fi
     fi
     lockfile="$lockdir/dotm-${UID}-${lock_id}.lock"
     [[ ! -L $lockfile ]] || die 'lock-файл є символічним посиланням; відмовляюся його відкривати'
     exec {LOCK_FD}>>"$lockfile" || die 'не вдалося відкрити lock-файл'
-    flock -n "$LOCK_FD" || die 'вже працює інший процес dotm'
+    # status лише читає: спільний лок дозволяє паралельні status, але не одночасно з письменниками.
+    if [[ $cmd == status ]]; then
+        flock -s -n "$LOCK_FD" || die 'вже працює інший процес dotm'
+    else
+        flock -n "$LOCK_FD" || die 'вже працює інший процес dotm'
+    fi
 }
 
-# Створює каталог резервних копій із приватними правами (700).
+# Створює каталог резервних копій; попередньо існуючому користувацькому каталогу права не змінюємо.
 ensure_backup_dir() {
-    mkdir -p -- "$BACKUP" || return 1
-    chmod 700 -- "$BACKUP" 2>/dev/null || true
+    ensure_private_dir "$BACKUP" "" created || {
+        warn "не вдалося створити каталог резервних копій: $BACKUP"
+        return 1
+    }
 }
 
 # Переносить конфліктний об’єкт до BACKUP, не перезаписуючи наявні резервні копії.
@@ -943,8 +1043,16 @@ cmd_link_unlink_status() {
                 RC=1
             fi
         done
+        # Явно вказані пакети теж обробляємо за алфавітом і без дублів.
+        sort_array pkgs
+        if ((${#pkgs[@]} > 1)); then
+            local -a unique_pkgs=("${pkgs[0]}")
+            for pkg in "${pkgs[@]:1}"; do
+                [[ $pkg == "${unique_pkgs[-1]}" ]] || unique_pkgs+=("$pkg")
+            done
+            pkgs=("${unique_pkgs[@]}")
+        fi
     fi
-    sort_array pkgs
     for pkg in "${pkgs[@]}"; do
         walk_pkg "$pkg" "$MODE" "$strategy"
         for rel in "${ITEMS[@]}"; do
@@ -1028,6 +1136,12 @@ add_one() {
     fi
     rel=${abs#"$TARGET/"}
     [[ -n $rel && $rel != "$abs" ]] || return 1
+    case $rel in
+        . | .. | ./* | ../* | */. | */.. | */./* | */../*)
+            warn "шлях містить компоненти . або ..: $abs"
+            return 1
+            ;;
+    esac
     dest="$DOTFILES_DIR/$pkg/$rel"
     parent=${dest%/*}
     [[ -n $parent ]] || parent=/
@@ -1035,30 +1149,29 @@ add_one() {
         warn "каталог пакета є символічним посиланням: $DOTFILES_DIR/$pkg"
         return 1
     }
-    local pkgroot phys_parent probe
-    if [[ -d $DOTFILES_DIR/$pkg ]]; then
-        pkgroot=$(canon_existing_dir "$DOTFILES_DIR/$pkg") || return 1
+    local pkgroot phys_parent
+    if [[ -d $ADD_PKGDIR ]]; then
+        if [[ -n $ADD_PKGROOT ]]; then
+            pkgroot=$ADD_PKGROOT
+        else
+            pkgroot=$(canon_existing_dir "$ADD_PKGDIR") || return 1
+            ADD_PKGROOT=$pkgroot
+        fi
     elif ((ADD_CREATE)); then
         # Новий пакет: каталог створиться під час перенесення, межі перевіряємо від кореня.
         pkgroot="$DOTFILES_DIR"
     else
         ((DRY_RUN)) || {
-            warn "каталог пакета відсутній: $DOTFILES_DIR/$pkg"
+            warn "каталог пакета відсутній: $ADD_PKGDIR"
             return 1
         }
-        pkgroot="$DOTFILES_DIR/$pkg"
+        pkgroot="$ADD_PKGDIR"
     fi
-    probe="$parent"
-    while [[ ! -d $probe ]]; do
-        [[ $probe != / ]] || break
-        probe=${probe%/*}
-        [[ -n $probe ]] || probe=/
-    done
-    phys_parent=$(canon_existing_dir "$probe") || {
-        warn "не вдалося перевірити каталог пакета: $probe"
+    phys_parent=$(nearest_parent_phys "$parent") || {
+        warn "не вдалося перевірити каталог пакета: $parent"
         return 1
     }
-    if [[ -d $DOTFILES_DIR/$pkg ]]; then
+    if [[ -d $ADD_PKGDIR ]]; then
         is_within "$phys_parent" "$pkgroot" || {
             warn "шлях пакета виходить за його межі через символічне посилання: $parent"
             return 1
@@ -1079,7 +1192,10 @@ add_one() {
     fi
     mkdir -p -- "$parent" || return 1
     # Пакет міг бути створений цим самим mkdir; перевіряємо межі вже від реального каталогу.
-    pkgroot=$(canon_existing_dir "$DOTFILES_DIR/$pkg") || return 1
+    if [[ -z $ADD_PKGROOT ]]; then
+        ADD_PKGROOT=$(canon_existing_dir "$ADD_PKGDIR") || return 1
+    fi
+    pkgroot=$ADD_PKGROOT
     phys_parent=$(canon_existing_dir "$parent") || return 1
     is_within "$phys_parent" "$pkgroot" || {
         warn "шлях пакета виходить за його межі через символічне посилання: $parent"
@@ -1103,6 +1219,7 @@ prepare_add_pkg() {
     [[ $pkg != */* && $pkg != . && $pkg != .. ]] || die 'некоректна назва пакета'
     is_ignored "$pkg" && die "пакет виключено списком IGNORE: $pkg"
     ADD_PKGDIR="$DOTFILES_DIR/$pkg"
+    ADD_PKGROOT=''
     [[ ! -L $ADD_PKGDIR ]] || die "каталог пакета не може бути символічним посиланням: $ADD_PKGDIR"
     [[ ! (-e $ADD_PKGDIR && ! -d $ADD_PKGDIR) ]] ||
         die "ім’я пакета «$pkg» уже зайняте не каталогом — виберіть інше ім’я: $ADD_PKGDIR"
@@ -1127,6 +1244,11 @@ add_paths() {
             RC=1
             continue
         }; fi
+        if [[ $abs == "$TARGET" ]]; then
+            warn "шлях не може бути самим TARGET: $input"
+            RC=1
+            continue
+        fi
         abs_paths+=("$abs")
     done
     # Шляхи add/extend обробляємо за алфавітом незалежно від порядку аргументів.
@@ -1185,41 +1307,44 @@ cmd_where() { printf 'DOTFILES_DIR=%s\nTARGET=%s\nBACKUP=%s\n' "$DOTFILES_DIR" "
 # Перевіряє наявність потрібних системних утиліт, доступ до каталогів
 # та відсутність каталогів-символічних посилань серед елементів першого рівня репозиторію.
 cmd_doctor() {
-    local problems=0 p
-    printf '%s %s\n' "$(paint '1;36' 'dotm')" "$VERSION"
-    for p in awk basename bash chmod cksum date dirname find flock ln mkdir mktemp mv readlink realpath rmdir sort; do
-        if command -v "$p" >/dev/null 2>&1; then printf '%s %s\n' "$(paint '1;32' '[Є]')" "$p"; else
-            printf '%s %s\n' "$(paint '1;31' '[НЕМАЄ]')" "$p"
+    local problems=0 p tmp
+    printf '%s %s\n' "$DOTM_LABEL" "$VERSION"
+    for p in awk basename bash cat chmod cksum date dirname find flock ln mkdir mktemp mv readlink realpath rm rmdir sort; do
+        if command -v "$p" >/dev/null 2>&1; then
+            printf '%s %s\n' "$DOCTOR_YES" "$p"
+        else
+            printf '%s %s\n' "$DOCTOR_NO" "$p"
             problems=1
         fi
     done
     if [[ -d $DOTFILES_DIR && -r $DOTFILES_DIR && -w $DOTFILES_DIR ]]; then
-        printf '%s Репозиторій: %s\n' "$(paint '1;32' '[ДОБРЕ]')" "$DOTFILES_DIR"
+        printf '%s Репозиторій: %s\n' "$DOCTOR_GOOD" "$DOTFILES_DIR"
     else
-        printf '%s Репозиторій: %s\n' "$(paint '1;31' '[ПОМИЛКА]')" "$DOTFILES_DIR"
+        printf '%s Репозиторій: %s\n' "$DOCTOR_BAD" "$DOTFILES_DIR"
         problems=1
     fi
     if [[ -d $TARGET && -r $TARGET && -w $TARGET ]]; then
-        printf '%s Цільовий каталог: %s\n' "$(paint '1;32' '[ДОБРЕ]')" "$TARGET"
+        printf '%s Цільовий каталог: %s\n' "$DOCTOR_GOOD" "$TARGET"
     else
-        printf '%s Цільовий каталог: %s\n' "$(paint '1;31' '[ПОМИЛКА]')" "$TARGET"
+        printf '%s Цільовий каталог: %s\n' "$DOCTOR_BAD" "$TARGET"
         problems=1
     fi
-    packages
-    log "пакетів знайдено: ${#PKGS[@]}"
-    local tmp
-    tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
-    TMP_FILES+=("$tmp")
-    if ! find "$DOTFILES_DIR" -mindepth 1 -maxdepth 1 -type l -print0 | LC_ALL=C sort -z -f >"$tmp"; then
-        printf '%s Не вдалося перевірити вміст репозиторію\n' "$(paint '1;31' '[ПОМИЛКА]')"
-        problems=1
-    else
-        while IFS= read -r -d '' p; do
-            if [[ -d $p ]]; then
-                printf '%s Каталог пакета є символічним посиланням: %s\n' "$(paint '1;31' '[ПОМИЛКА]')" "${p##*/}"
-                problems=1
-            fi
-        done <"$tmp"
+    if [[ -d $DOTFILES_DIR && -r $DOTFILES_DIR ]]; then
+        packages
+        log "пакетів знайдено: ${#PKGS[@]}"
+        tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
+        TMP_FILES+=("$tmp")
+        if ! find "$DOTFILES_DIR" -mindepth 1 -maxdepth 1 -type l -print0 | LC_ALL=C sort -z -f >"$tmp"; then
+            printf '%s Не вдалося перевірити вміст репозиторію\n' "$DOCTOR_BAD"
+            problems=1
+        else
+            while IFS= read -r -d '' p; do
+                if [[ -d $p ]]; then
+                    printf '%s Каталог пакета є символічним посиланням: %s\n' "$DOCTOR_BAD" "${p##*/}"
+                    problems=1
+                fi
+            done <"$tmp"
+        fi
     fi
     return "$problems"
 }
@@ -1229,7 +1354,6 @@ cmd_doctor() {
 main() {
     local -a args=() positional=()
     local arg command='' end_opts=0
-    load_nofold
     for arg in "$@"; do
         if ((end_opts)); then
             args+=("$arg")
@@ -1254,6 +1378,7 @@ main() {
                 ;;
             --color) COLOR_MODE=always ;;
             --no-color) COLOR_MODE=never ;;
+            -*) die "невідома опція: $arg" ;;
             *) args+=("$arg") ;;
         esac
     done
@@ -1261,28 +1386,29 @@ main() {
         usage_short
         return 0
     }
+    init_colors
+    load_nofold
     ((BACKUP_AUTO && NO_BACKUP)) && die 'опції --backup і --no-backup несумісні'
     apply_root_defaults
-    init_colors
     command=${args[0]}
     positional=("${args[@]:1}")
-    case $command in
-        list | doctor | link | unlink | status | add | extend) prepare_root_tmpdir ;;
-    esac
     if ((UPDATE)) && [[ $command != add ]]; then
         die 'опція --update застосовується лише до add'
     fi
     case $command in
+        list | doctor | link | unlink | status | add | extend) prepare_root_tmpdir ;;
+    esac
+    case $command in
         list)
-            validate_roots
+            validate_repo_read
             cmd_list
             ;;
         where)
-            validate_roots
+            validate_roots_soft
             cmd_where
             ;;
         doctor)
-            validate_roots
+            validate_roots_soft
             cmd_doctor
             ;;
         add)
