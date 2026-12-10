@@ -6,7 +6,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 # Версія скрипта; оновлюється разом із релізом.
-VERSION='0.2.2'
+VERSION='0.2.3'
 readonly VERSION
 # Визначаємо справжнє розташування скрипта, навіть якщо його запускають через символічне посилання.
 SOURCE_PATH=${BASH_SOURCE[0]}
@@ -172,6 +172,7 @@ usage_full() {
   status [ПАКЕТ [ПАКЕТ...]]
       Показати підключено, конфлікт або відсутнє для пакета чи пакетів.
       Якщо пакет не вказано, перевіряються всі доступні пакети.
+      Пакети й елементи всередині них виводяться за алфавітом без урахування регістру.
 
   add ПАКЕТ ШЛЯХ [ШЛЯХ...]
       Створити новий пакет: перенести об'єкти з цільового HOME до пакета й створити символічні посилання.
@@ -184,7 +185,7 @@ usage_full() {
       Пакет має вже існувати; новий пакет ця команда не створює.
 
   list
-      Вивести доступні пакети першого рівня репозиторію.
+      Вивести доступні пакети першого рівня репозиторію за алфавітом.
 
   where
       Показати фактичні шляхи DOTFILES_DIR, TARGET і BACKUP.
@@ -286,6 +287,8 @@ usage_full() {
   - попередній перегляд — запланована дія в режимі --dry-run (cyan, stdout);
   - помилка          — фатальна помилка з кодом 1 (червоний, stderr).
   Команди status і doctor виводять звіт зі стабільними мітками стану.
+  Пакети, елементи пакетів і шляхи add/extend усюди впорядковано
+  за алфавітом без урахування регістру.
 
 USAGE
 }
@@ -401,6 +404,20 @@ canon_path() {
 is_within() { [[ $1 == "$2" || $1 == "$2/"* ]]; }
 # Повертає успіх, якщо dst є символічним посиланням саме на src.
 is_our_link() { [[ -L $1 && $(readlink -- "$1") == "$2" ]]; }
+
+# Сортує масив за алфавітом без урахування регістру.
+# NUL-формат зберігає назви з пробілами, новими рядками та іншими спецсимволами.
+sort_array() {
+    local -n _sorted_values=$1
+    ((${#_sorted_values[@]})) || return 0
+    local tmp
+    tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл для сортування'
+    TMP_FILES+=("$tmp")
+    if ! printf '%s\0' "${_sorted_values[@]}" | LC_ALL=C sort -z -f >"$tmp"; then
+        die 'не вдалося відсортувати елементи'
+    fi
+    mapfile -d '' -t _sorted_values <"$tmp"
+}
 
 # Визначає домашній каталог root за passwd, а не за успадкованим HOME.
 # Це важливо для sudo -s / sudo ./dotm, де HOME може залишитися користувацьким.
@@ -549,6 +566,8 @@ packages() {
         name=${d##*/}
         is_ignored "$name" || PKGS+=("$name")
     done <"$tmp"
+    # Єдине місце сортування пакетів: усі команди бачать стабільний алфавітний порядок.
+    sort_array PKGS
 }
 
 # Заповнює ITEMS у порядку обходу дерева. У режимі каталогів обраний каталог
@@ -597,6 +616,9 @@ walk_pkg() {
             selected_dirs+=("$home")
         fi
     done <"$tmp"
+    # Сортуємо елементи пакета для всіх команд: link, unlink і status.
+    # Порядок безпечний, бо skip-логіка вже врахувала вибрані каталоги вище.
+    sort_array ITEMS
 }
 
 # Не дозволяємо двом процесам dotm одночасно змінювати той самий репозиторій.
@@ -902,6 +924,7 @@ status_one() {
 
 # Спільний обробник команд link, unlink і status, щоб правила обходу не розходилися.
 # --all або status без аргументів працюють з усіма пакетами, крім IGNORE.
+# Пакети та елементи пакетів усюди обробляються за алфавітом без урахування регістру.
 cmd_link_unlink_status() {
     local action=$1
     shift
@@ -921,6 +944,7 @@ cmd_link_unlink_status() {
             fi
         done
     fi
+    sort_array pkgs
     for pkg in "${pkgs[@]}"; do
         walk_pkg "$pkg" "$MODE" "$strategy"
         for rel in "${ITEMS[@]}"; do
@@ -1067,6 +1091,7 @@ add_one() {
         return 1
     fi
     ok "перенесено до пакета «$pkg»: $abs -> $dest"
+    ok "створено символічне посилання: $abs -> $dest"
 }
 
 # Обробляє add для одного або кількох шляхів. У file-режимі каталог розгортається
@@ -1089,6 +1114,7 @@ prepare_add_pkg() {
 add_paths() {
     local pkg=$1 input abs p tmp
     shift
+    local -a abs_paths=()
     for input in "$@"; do
         if [[ $input = /* ]]; then
             abs=$(canon_entry "$input") || {
@@ -1101,10 +1127,15 @@ add_paths() {
             RC=1
             continue
         }; fi
+        abs_paths+=("$abs")
+    done
+    # Шляхи add/extend обробляємо за алфавітом незалежно від порядку аргументів.
+    sort_array abs_paths
+    for abs in "${abs_paths[@]}"; do
         if [[ -d $abs && ! -L $abs && $MODE == file ]]; then
             tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
             TMP_FILES+=("$tmp")
-            if ! find "$abs" \( -type f -o -type l \) -print0 >"$tmp"; then
+            if ! find "$abs" \( -type f -o -type l \) -print0 | LC_ALL=C sort -z -f >"$tmp"; then
                 warn "помилка обходу: $abs"
                 RC=1
                 continue
@@ -1141,19 +1172,12 @@ cmd_extend() {
     add_paths "$pkg" "$@"
 }
 
-# Виводить доступні пакети за алфавітом без урахування регістру.
-# Сортуємо лише відображення списку: порядок обробки інших команд не змінюється.
-# NUL-розділення зберігає коректність для назв із пробілами та спецсимволами.
+# Виводить доступні пакети; packages() уже повертає їх за алфавітом.
+# NUL-обробка назв із пробілами та спецсимволами виконується в packages().
 cmd_list() {
-    local p tmp
+    local p
     packages
-    ((${#PKGS[@]})) || return 0
-    tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
-    TMP_FILES+=("$tmp")
-    if ! printf '%s\0' "${PKGS[@]}" | LC_ALL=C sort -z -f >"$tmp"; then
-        die 'не вдалося відсортувати список пакетів'
-    fi
-    while IFS= read -r -d '' p; do printf '%s\n' "$p"; done <"$tmp"
+    for p in "${PKGS[@]}"; do printf '%s\n' "$p"; done
 }
 # Друкує фактичні кореневі шляхи, які використовуватимуть команди dotm.
 cmd_where() { printf 'DOTFILES_DIR=%s\nTARGET=%s\nBACKUP=%s\n' "$DOTFILES_DIR" "$TARGET" "$BACKUP"; }
@@ -1163,7 +1187,7 @@ cmd_where() { printf 'DOTFILES_DIR=%s\nTARGET=%s\nBACKUP=%s\n' "$DOTFILES_DIR" "
 cmd_doctor() {
     local problems=0 p
     printf '%s %s\n' "$(paint '1;36' 'dotm')" "$VERSION"
-    for p in bash find sort ln mv readlink realpath flock awk cksum mktemp mkdir chmod dirname basename date rmdir; do
+    for p in awk basename bash chmod cksum date dirname find flock ln mkdir mktemp mv readlink realpath rmdir sort; do
         if command -v "$p" >/dev/null 2>&1; then printf '%s %s\n' "$(paint '1;32' '[Є]')" "$p"; else
             printf '%s %s\n' "$(paint '1;31' '[НЕМАЄ]')" "$p"
             problems=1
@@ -1186,7 +1210,7 @@ cmd_doctor() {
     local tmp
     tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
     TMP_FILES+=("$tmp")
-    if ! find "$DOTFILES_DIR" -mindepth 1 -maxdepth 1 -type l -print0 >"$tmp"; then
+    if ! find "$DOTFILES_DIR" -mindepth 1 -maxdepth 1 -type l -print0 | LC_ALL=C sort -z -f >"$tmp"; then
         printf '%s Не вдалося перевірити вміст репозиторію\n' "$(paint '1;31' '[ПОМИЛКА]')"
         problems=1
     else

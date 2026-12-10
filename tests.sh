@@ -101,6 +101,7 @@ add_out=$(run add shell "$H/.config/zsh/.zshrc")
 [[ -L "$H/.config/zsh/.zshrc" ]] || fail 'add symlink'
 [[ -f "$R/shell/.config/zsh/.zshrc" ]] || fail 'add repository file'
 grep -Fq 'перенесено до пакета' <<<"$add_out" || fail 'add success message missing'
+grep -Fq 'створено символічне посилання' <<<"$add_out" || fail 'add symlink message missing'
 pass 'add file'
 
 # Повторний add у наявний пакет заборонено: підказка взяти інше ім’я або extend.
@@ -343,6 +344,78 @@ fi
 # Status без назви пакета перевіряє всі пакети.
 run status >/dev/null
 pass 'status all packages'
+
+# Status сортує пакети й елементи всередині пакета за алфавітом без урахування регістру.
+ST_R="$T/status-sort-repo"
+ST_H="$T/status-sort-home"
+mkdir -p "$ST_R/Alpha/.config/alpha" "$ST_R/beta/.config/beta" "$ST_R/zeta/.config/zeta" "$ST_H"
+printf 'a\n' >"$ST_R/Alpha/.config/alpha/a"
+printf 'b\n' >"$ST_R/beta/.config/beta/b"
+# Створюємо файли в неалфавітному порядку, щоб перевірити саме сортування виводу.
+printf 'z\n' >"$ST_R/zeta/.config/zeta/z"
+printf 'y\n' >"$ST_R/zeta/.config/zeta/y"
+status_sorted=$(DOTFILES_DIR="$ST_R" DOTM_TARGET="$ST_H" DOTM_BACKUP="$T/status-sort-backup" \
+    "$DOTM" --no-color status)
+expected_status=$(printf '%s\n' \
+    '[ВІДСУТНЄ] .config/alpha/a' \
+    '[ВІДСУТНЄ] .config/beta/b' \
+    '[ВІДСУТНЄ] .config/zeta/y' \
+    '[ВІДСУТНЄ] .config/zeta/z')
+[[ "$status_sorted" == "$expected_status" ]] || fail "status output is not sorted: $status_sorted"
+pass 'status sorts packages and items alphabetically'
+
+# Явно вказані пакети для link, unlink і status теж обробляються за алфавітом.
+link_sorted=$(DOTFILES_DIR="$ST_R" DOTM_TARGET="$ST_H" DOTM_BACKUP="$T/status-sort-backup" \
+    "$DOTM" --no-color link zeta beta Alpha) || fail "link sorting failed: $link_sorted"
+expected_link=$(printf '%s\n' \
+    "dotm: створено символічне посилання: $ST_H/.config/alpha/a -> $ST_R/Alpha/.config/alpha/a" \
+    "dotm: створено символічне посилання: $ST_H/.config/beta/b -> $ST_R/beta/.config/beta/b" \
+    "dotm: створено символічне посилання: $ST_H/.config/zeta/y -> $ST_R/zeta/.config/zeta/y" \
+    "dotm: створено символічне посилання: $ST_H/.config/zeta/z -> $ST_R/zeta/.config/zeta/z")
+[[ "$link_sorted" == "$expected_link" ]] || fail "link output is not sorted: $link_sorted"
+
+status_explicit=$(DOTFILES_DIR="$ST_R" DOTM_TARGET="$ST_H" DOTM_BACKUP="$T/status-sort-backup" \
+    "$DOTM" --no-color status zeta Alpha beta) || fail "explicit status failed: $status_explicit"
+expected_status_connected=$(printf '%s\n' \
+    '[ПІДКЛЮЧЕНО] .config/alpha/a' \
+    '[ПІДКЛЮЧЕНО] .config/beta/b' \
+    '[ПІДКЛЮЧЕНО] .config/zeta/y' \
+    '[ПІДКЛЮЧЕНО] .config/zeta/z')
+[[ "$status_explicit" == "$expected_status_connected" ]] ||
+    fail "explicit status output is not sorted: $status_explicit"
+
+unlink_sorted=$(DOTFILES_DIR="$ST_R" DOTM_TARGET="$ST_H" DOTM_BACKUP="$T/status-sort-backup" \
+    "$DOTM" --no-color unlink zeta Alpha beta) || fail "unlink sorting failed: $unlink_sorted"
+expected_unlink=$(printf '%s\n' \
+    "dotm: відключено символічне посилання: $ST_H/.config/alpha/a" \
+    "dotm: відключено символічне посилання: $ST_H/.config/beta/b" \
+    "dotm: відключено символічне посилання: $ST_H/.config/zeta/y" \
+    "dotm: відключено символічне посилання: $ST_H/.config/zeta/z")
+[[ "$unlink_sorted" == "$expected_unlink" ]] || fail "unlink output is not sorted: $unlink_sorted"
+pass 'link, unlink and explicit status sort packages alphabetically'
+
+# add сортує як аргументи, так і файли всередині розгорнутих каталогів.
+ADD_R="$T/add-sort-repo"
+ADD_H="$T/add-sort-home"
+mkdir -p "$ADD_R" "$ADD_H/.local/share/fonts" "$ADD_H/.config/fontconfig" "$ADD_H/.config/sortdir"
+printf 'font\n' >"$ADD_H/.local/share/fonts/f"
+printf 'conf\n' >"$ADD_H/.config/fontconfig/fonts.conf"
+printf 'z\n' >"$ADD_H/.config/sortdir/z"
+printf 'a\n' >"$ADD_H/.config/sortdir/a"
+add_sorted=$(DOTFILES_DIR="$ADD_R" DOTM_TARGET="$ADD_H" DOTM_BACKUP="$T/add-sort-backup" \
+    "$DOTM" --no-color add fonts "$ADD_H/.local/share/fonts" \
+    "$ADD_H/.config/sortdir" "$ADD_H/.config/fontconfig") || fail "add sorting failed: $add_sorted"
+expected_add=$(printf '%s\n' \
+    "dotm: перенесено до пакета «fonts»: $ADD_H/.config/fontconfig/fonts.conf -> $ADD_R/fonts/.config/fontconfig/fonts.conf" \
+    "dotm: створено символічне посилання: $ADD_H/.config/fontconfig/fonts.conf -> $ADD_R/fonts/.config/fontconfig/fonts.conf" \
+    "dotm: перенесено до пакета «fonts»: $ADD_H/.config/sortdir/a -> $ADD_R/fonts/.config/sortdir/a" \
+    "dotm: створено символічне посилання: $ADD_H/.config/sortdir/a -> $ADD_R/fonts/.config/sortdir/a" \
+    "dotm: перенесено до пакета «fonts»: $ADD_H/.config/sortdir/z -> $ADD_R/fonts/.config/sortdir/z" \
+    "dotm: створено символічне посилання: $ADD_H/.config/sortdir/z -> $ADD_R/fonts/.config/sortdir/z" \
+    "dotm: перенесено до пакета «fonts»: $ADD_H/.local/share/fonts/f -> $ADD_R/fonts/.local/share/fonts/f" \
+    "dotm: створено символічне посилання: $ADD_H/.local/share/fonts/f -> $ADD_R/fonts/.local/share/fonts/f")
+[[ "$add_sorted" == "$expected_add" ]] || fail "add output is not sorted: $add_sorted"
+pass 'add sorts paths and expanded files alphabetically'
 
 # Під час запуску через symlink dotm має знаходити справжній каталог репозиторію.
 mkdir -p "$T/bin"
