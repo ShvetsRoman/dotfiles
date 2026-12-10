@@ -6,7 +6,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 # Версія скрипта; оновлюється разом із релізом.
-VERSION='0.1.8'
+VERSION='0.2.0'
 readonly VERSION
 # Визначаємо справжнє розташування скрипта, навіть якщо його запускають через символічне посилання.
 SOURCE_PATH=${BASH_SOURCE[0]}
@@ -34,6 +34,10 @@ BACKUP="${DOTM_BACKUP:-}"
 # Прапорці поточного запуску; значення встановлюються під час розбору CLI.
 DRY_RUN=0
 BACKUP_AUTO=0
+# --no-backup: конфлікти видаляються й замінюються посиланням без резервної копії та запиту.
+NO_BACKUP=0
+# --update: псевдонім команди extend для add.
+UPDATE=0
 MODE='file'
 ALL=0
 # RC накопичує помилки окремих елементів, щоб обробити решту пакета.
@@ -41,6 +45,11 @@ RC=0
 # Дескриптор блокування та службові дані останньої резервної копії.
 LOCK_FD=''
 LAST_BACKUP=''
+# Прапорець: користувач дозволив видалити конфліктний об’єкт замість резервної копії.
+REPLACE_CONFLICT=0
+# Стан команди add/extend: каталог пакета та чи дозволено його створити.
+ADD_PKGDIR=''
+ADD_CREATE=0
 TMP_FILES=()
 # Кольори автоматично вимикаються для перенаправленого виводу та за NO_COLOR.
 COLOR_MODE=${DOTM_COLOR:-auto}
@@ -48,6 +57,7 @@ COLOR_ENABLED=0
 # Кольорові префікси та лейбли. Ініціалізуються простим текстом, а init_colors
 # перераховує їх один раз, якщо кольори ввімкнено (замість $(paint …) на кожен рядок).
 LOG_PREFIX='dotm:'
+OK_PREFIX='dotm:'
 WARN_PREFIX='dotm: попередження:'
 ERR_PREFIX='dotm: помилка:'
 PREVIEW_LABEL='[попередній перегляд]'
@@ -89,8 +99,7 @@ load_nofold() {
         line=${line#./}
         line=${line%/}
         [[ $line != /* && $line != .. && $line != ../* && $line != */../* && $line != */.. ]] || {
-            printf 'dotm: некоректний DOTM_NOFOLD шлях: %q\n' "$line" >&2
-            return 1
+            die "некоректний шлях DOTM_NOFOLD: $line"
         }
         NOFOLD+=("$line")
     done <<<"$raw"
@@ -105,7 +114,8 @@ usage_short() {
   dotm [опції] link [ПАКЕТ|--all]       Підключити пакети до цільового HOME за допомогою символічних посилань.
   dotm [опції] unlink [ПАКЕТ|--all]     Безпечно відключити символічні посилання, створені для пакетів.
   dotm [опції] status [ПАКЕТ|--all]     Перевірити стан підключення пакетів: підключено, конфлікт або відсутнє.
-  dotm [опції] add ПАКЕТ ШЛЯХ [ШЛЯХ...] Додати файли з HOME до пакета та створити символічні посилання на їхньому місці.
+  dotm [опції] add ПАКЕТ ШЛЯХ [ШЛЯХ...] Створити новий пакет із файлів HOME та підключити їх.
+  dotm [опції] extend ПАКЕТ ШЛЯХ [ШЛЯХ...] Доповнити наявний пакет новими файлами з HOME.
   dotm list                             Показати доступні пакети репозиторію.
   dotm where                            Показати шляхи репозиторію, цільового HOME та резервних копій.
   dotm doctor                           Перевірити залежності, доступи та структуру репозиторію.
@@ -114,12 +124,15 @@ usage_short() {
   -f, --file       Файловий режим (типовий).
   -d, --dir        Каталожний режим.
   -b, --backup     Автоматично зберігати конфлікти в резервній копії.
+      --no-backup  Видаляти конфлікти й замінювати посиланням без резервної копії.
   -n, --dry-run    Показати заплановані дії без змін.
   -a, --all        Обробити всі пакети (link/unlink).
   -h, --help       Показати повну довідку.
   -V, --version    Показати версію.
       --color      Примусово ввімкнути кольори.
       --no-color   Вимкнути кольори.
+
+Повна довідка: dotm --help
 
 USAGE
 }
@@ -150,9 +163,14 @@ usage_full() {
       Якщо пакет не вказано, перевіряються всі доступні пакети.
 
   add ПАКЕТ ШЛЯХ [ШЛЯХ...]
-      Перенести об'єкти з цільового HOME до вказаного пакета та створити символічне посилання.
+      Створити новий пакет: перенести об'єкти з цільового HOME до пакета й створити символічні посилання.
+      Якщо пакет уже існує — команда завершується помилкою; для доповнення використовуйте extend.
       У файловому режимі каталог розгортається на файли та символічні посилання;
       порожні каталоги при цьому не додаються.
+
+  extend ПАКЕТ ШЛЯХ [ШЛЯХ...]
+      Доповнити наявний пакет новими об'єктами з цільового HOME (псевдонім: add --update).
+      Пакет має вже існувати; новий пакет ця команда не створює.
 
   list
       Вивести доступні пакети першого рівня репозиторію.
@@ -175,7 +193,18 @@ usage_full() {
 
   -b, --backup
       Автоматично переносити конфліктні об'єкти до BACKUP без запиту підтвердження.
-      Без цієї опції в інтерактивному терміналі буде запит; без TTY конфлікт пропускається.
+      Без цієї опції в інтерактивному терміналі буде запит:
+      y — перенести конфлікт до BACKUP, n — видалити його та створити посилання,
+      будь-яка інша відповідь (зокрема Enter) — пропустити конфлікт.
+      Без TTY конфлікт завжди пропускається, нічого не видаляється.
+
+  --no-backup
+      Не створювати резервних копій: конфліктні об'єкти видаляються й замінюються
+      посиланням без запиту підтвердження (у тому числі без TTY).
+      Несумісна з -b/--backup. Діє незворотно: відновити видалене буде неможливо.
+
+  --update
+      Псевдонім команди extend: доповнити наявний пакет. Застосовується лише до add.
 
   -n, --dry-run
       Показати заплановані дії без зміни файлів.
@@ -200,21 +229,46 @@ usage_full() {
       Завершити обробку опцій; усі наступні аргументи вважаються позиційними
       (корисно для пакетів або шляхів, що починаються з «-»).
 
+ЗМІННІ СЕРЕДОВИЩА
+  DOTFILES_DIR   Корінь репозиторію з пакетами (типово — каталог скрипта).
+  DOTM_TARGET    Цільовий HOME (типово — $HOME).
+  DOTM_BACKUP    Каталог резервних копій (типово ~/.dotfiles-backup/<мітка часу>).
+  DOTM_NOFOLD    Список каталогів-контейнерів, вміст яких підключається окремо.
+  DOTM_COLOR     Режим кольорів: auto|always|never (типово auto).
+  NO_COLOR       Якщо задано — кольори вимкнено.
+
 ПРИКЛАДИ
   dotm list                         Показати пакети.
   dotm --dry-run link --all         Переглянути план підключення всіх пакетів.
   dotm link -d nvim                 Підключити пакет nvim у каталожному режимі.
   dotm link -b zsh                  Підключити zsh, автоматично резервуючи конфлікти.
-  dotm add zsh .zshrc .config/zsh   Додати конфігурації до пакета zsh.
+  dotm --no-backup link --all -d    Замінити конфлікти лінками без резервних копій.
+  dotm add zsh .zshrc .config/zsh   Створити новий пакет zsh із конфігурацій.
+  dotm extend zsh .zshenv           Доповнити наявний пакет zsh новим файлом.
+  dotm add --update zsh .zshenv     Те саме, що й extend.
   dotm status                       Перевірити стан усіх пакетів.
 
 БЕЗПЕКА ТА ПОВЕДІНКА
   - Репозиторій має дзеркальну структуру HOME: кожен каталог першого рівня — пакет.
+  - add створює лише новий пакет; extend доповнює наявний і не створює новий.
   - Службові файли та каталоги потрібно явно додавати до масиву IGNORE.
   - dotm не видаляє сторонні або змінені символічні посилання.
-  - Конфліктні об'єкти перед підключенням можуть бути перенесені до BACKUP.
+  - Конфліктні об'єкти переносяться до BACKUP (y) або, за явною відповіддю n,
+    видаляються й замінюються посиланням без резервної копії.
+  - Без TTY конфлікти лише пропускаються: видалення потребує інтерактивного підтвердження
+    або явної опції --no-backup.
+  - --no-backup видаляє конфлікти без резервної копії та без запиту; дію не можна скасувати.
   - Одночасні операції dotm блокуються через flock.
   - Усі операції обмежуються перевіреними коренями репозиторію та TARGET.
+
+ФОРМАТ ВИВОДУ
+  Усі повідомлення мають єдиний префікс «dotm:» і поділяються на рівні:
+  - інформація       — стан, пропуск, видалення (cyan, stdout);
+  - успішна дія      — створено, перенесено, відключено (зелений, stdout);
+  - попередження     — перешкода або часткова невдача (жовтий, stderr);
+  - попередній перегляд — запланована дія в режимі --dry-run (cyan, stdout);
+  - помилка          — фатальна помилка з кодом 1 (червоний, stderr).
+  Команди status і doctor виводять звіт зі стабільними мітками стану.
 
 USAGE
 }
@@ -226,6 +280,7 @@ paint() {
 # Перераховує кольорові префікси та лейбли відповідно до COLOR_ENABLED.
 set_color_tokens() {
     LOG_PREFIX="$(paint '1;36' 'dotm:')"
+    OK_PREFIX="$(paint '1;32' 'dotm:')"
     WARN_PREFIX="$(paint '1;33' 'dotm: попередження:')"
     ERR_PREFIX="$(paint '1;31' 'dotm: помилка:')"
     PREVIEW_LABEL="$(paint '1;36' '[попередній перегляд]')"
@@ -247,25 +302,26 @@ init_colors() {
             if [[ ${TERM:-dumb} != dumb && (-t 1 || -t 2) ]]; then COLOR_ENABLED=1; else COLOR_ENABLED=0; fi
             ;;
         *)
-            printf 'dotm: помилка: DOTM_COLOR має бути auto, always або never\n' >&2
-            return 1
+            die "DOTM_COLOR має бути auto, always або never: $COLOR_MODE"
             ;;
     esac
     set_color_tokens
 }
 # Єдині функції повідомлень, щоб усі команди мали однаковий формат виводу.
+# log  — нейтральна інформація: стан, пропуск, видалення.
+# ok   — успішне створення, підключення або відключення.
+# warn — перешкода, часткова невдача чи безпечне пропущення.
+# plan — дія, яку буде виконано в режимі попереднього перегляду.
+# die  — фатальна помилка.
 log() { printf '%s %s\n' "$LOG_PREFIX" "$*"; }
+ok() { printf '%s %s\n' "$OK_PREFIX" "$*"; }
 warn() { printf '%s %s\n' "$WARN_PREFIX" "$*" >&2; }
+# Позначає дію, яку буде виконано в режимі попереднього перегляду.
+plan() { log "$PREVIEW_LABEL $*"; }
 die() {
     printf '%s %s\n' "$ERR_PREFIX" "$*" >&2
     exit 1
 }
-# Виконує команду або лише друкує її, якщо ввімкнено режим попереднього перегляду.
-run() { if ((DRY_RUN)); then
-    printf '%s' "$PREVIEW_LABEL"
-    printf ' %q' "$@"
-    printf '\n'
-else "$@"; fi; }
 # Видаляємо тимчасові файли, створені для NUL-безпечного обміну результатами find.
 cleanup() {
     local f
@@ -492,12 +548,18 @@ ensure_backup_dir() {
 }
 
 # Переносить конфліктний об’єкт до BACKUP, не перезаписуючи наявні резервні копії.
-# Без --backup потрібне підтвердження в інтерактивному терміналі; без TTY конфлікт пропускається.
+# Без --backup потрібне підтвердження в інтерактивному терміналі:
+# y — перенести до BACKUP, n — дозволити видалення й заміну посиланням (код 3),
+# будь-яка інша відповідь або відсутність TTY — пропустити конфлікт (код 2).
 backup_conflict() {
     local dst=$1 rel=$2 dest answer backup_root parent phys
     dest="$BACKUP/$rel"
+    # --no-backup: не створюємо резервних копій і не питаємо — дозволяємо заміну (код 3).
+    if ((NO_BACKUP)); then
+        return 3
+    fi
     if ((DRY_RUN)); then
-        log "конфлікт буде перенесено до резервної копії: $dst -> $dest"
+        plan "перенести конфлікт до резервної копії: $dst -> $dest"
         return 0
     fi
     if ((! BACKUP_AUTO)); then
@@ -505,9 +567,15 @@ backup_conflict() {
             warn "конфлікт пропущено (немає інтерактивного термінала): $dst"
             return 2
         fi
-        printf 'Перенести конфлікт до резервної копії? %s [т/Н] ' "$dst" >&2
+        printf 'Конфлікт: %s. Перенести до резервної копії? [y=копія / n=видалити / Enter=пропуск] ' "$dst" >&2
         IFS= read -r answer || answer=''
-        [[ $answer == [yYтТ] || $answer == [yY][eE][sS] || $answer == [тТ][аА][кК] ]] || return 2
+        if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
+            :
+        elif [[ $answer == [nN] || $answer == [nN][oO] ]]; then
+            return 3
+        else
+            return 2
+        fi
     fi
     ensure_backup_dir || return 1
     backup_root=$(canon_existing_dir "$BACKUP") || return 1
@@ -525,10 +593,31 @@ backup_conflict() {
         return 1
     }
     [[ ! -e $dest && ! -L $dest ]] || {
-        warn "у резервній копії вже існує шлях: $dest"
+        warn "резервна копія вже містить цей шлях: $dest"
         return 1
     }
-    mv -- "$dst" "$dest" && LAST_BACKUP="$dest"
+    if mv -- "$dst" "$dest"; then
+        LAST_BACKUP=$dest
+        ok "конфлікт перенесено до резервної копії: $dest"
+        return 0
+    fi
+    return 1
+}
+
+# Резолвить конфлікт перед підключенням.
+# Повертає 0, якщо можна продовжити; інакше — код пропуску/помилки.
+# Відповідь «видалити» (код 3) позначає REPLACE_CONFLICT, і link_one сам прибирає об’єкт.
+resolve_conflict() {
+    local rc=0
+    backup_conflict "$1" "$2" || rc=$?
+    case $rc in
+        0) return 0 ;;
+        3)
+            REPLACE_CONFLICT=1
+            return 0
+            ;;
+        *) return "$rc" ;;
+    esac
 }
 
 # Повертає резервну копію на початкове місце, якщо створити символічне посилання не вдалося.
@@ -554,6 +643,7 @@ restore_link_backup() {
 link_one() {
     local rel=$1 src=$2 dst=$3 parent tmpdir empty phys
     LAST_BACKUP=''
+    REPLACE_CONFLICT=0
     [[ -e $src || -L $src ]] || {
         warn "вихідний об’єкт відсутній: $src"
         return 1
@@ -573,20 +663,41 @@ link_one() {
     }
     empty=0
     if [[ -L $dst ]]; then
-        is_our_link "$dst" "$src" && return 0
+        is_our_link "$dst" "$src" && {
+            log "символічне посилання вже існує: $dst -> $src"
+            return 0
+        }
         # Стороннє або змінене посилання теж є конфліктом: зберігаємо його так само, як файл чи каталог.
-        backup_conflict "$dst" "$rel" || return $?
+        resolve_conflict "$dst" "$rel" || return $?
     elif [[ -e $dst ]]; then
         if [[ -d $src && -d $dst && ! -L $dst ]]; then
-            # Непорожні каталоги не об’єднуємо й не видаляємо: їх треба зберегти в резервній копії.
+            # Непорожні каталоги не об’єднуємо: їх або зберігають у резервній копії, або явно видаляють.
             if [[ -n $(find "$dst" -mindepth 1 -print -quit 2>/dev/null) ]]; then
-                backup_conflict "$dst" "$rel" || return $?
+                resolve_conflict "$dst" "$rel" || return $?
             else
                 # Порожній каталог буде тимчасово переміщено й повернуто, якщо ln завершиться помилкою.
                 empty=1
             fi
         else
-            backup_conflict "$dst" "$rel" || return $?
+            resolve_conflict "$dst" "$rel" || return $?
+        fi
+    fi
+    if ((REPLACE_CONFLICT)); then
+        # Видаляємо лише підтверджений користувачем конфлікт у межах TARGET.
+        case $dst in
+            '' | / | "$TARGET")
+                warn "відмовляюся видаляти кореневий шлях: $dst"
+                return 1
+                ;;
+        esac
+        if ((DRY_RUN)); then
+            plan "видалити конфлікт: $dst"
+        else
+            rm -rf -- "$dst" || {
+                warn "не вдалося видалити конфлікт: $dst"
+                return 1
+            }
+            log "видалено конфлікт: $dst"
         fi
     fi
     parent=${dst%/*}
@@ -616,19 +727,37 @@ link_one() {
     fi
     tmpdir=''
     if ((empty)) && [[ -d $dst && ! -L $dst ]]; then
-        tmpdir="$BACKUP/.dotm-empty-$(date +%s%N)-$$"
-        ((DRY_RUN)) || ensure_backup_dir
-        if ((DRY_RUN)); then log "порожній каталог буде тимчасово переміщено: $dst"; else mv -- "$dst" "$tmpdir" || return 1; fi
+        if ((NO_BACKUP)); then
+            # Порожній каталог можна безпечно видалити без резервної копії.
+            if ((DRY_RUN)); then
+                plan "видалити порожній каталог: $dst"
+            else
+                rmdir -- "$dst" || return 1
+                log "видалено порожній каталог: $dst"
+            fi
+        else
+            tmpdir="$BACKUP/.dotm-empty-$(date +%s%N)-$$"
+            ((DRY_RUN)) || ensure_backup_dir
+            if ((DRY_RUN)); then
+                plan "тимчасово перенести порожній каталог: $dst"
+            else
+                mv -- "$dst" "$tmpdir" || return 1
+            fi
+        fi
     fi
     if ((DRY_RUN)); then
-        log "символічне посилання: $dst -> $src"
+        plan "створити символічне посилання: $dst -> $src"
         return 0
     fi
     if ! ln -s -- "$src" "$dst"; then
         [[ -n $tmpdir && -d $tmpdir ]] && mv -- "$tmpdir" "$dst" || true
         restore_link_backup "$dst" "$LAST_BACKUP" || true
+        if ((REPLACE_CONFLICT)); then
+            warn "конфлікт видалено без резервної копії, відновити його неможливо: $dst"
+        fi
         return 1
     fi
+    ok "створено символічне посилання: $dst -> $src"
     [[ -n $tmpdir && -d $tmpdir ]] && rmdir -- "$tmpdir" 2>/dev/null || true
 }
 
@@ -650,10 +779,17 @@ unlink_one() {
         return 1
     }
     if is_our_link "$dst" "$src"; then
-        run rm -f -- "$dst" || return 1
+        if ((DRY_RUN)); then
+            plan "відключити символічне посилання: $dst"
+        else
+            rm -f -- "$dst" || return 1
+            ok "відключено символічне посилання: $dst"
+        fi
     elif [[ -e $dst || -L $dst ]]; then
         warn "не видаляю сторонній або змінений шлях: $dst"
         return 2
+    else
+        log "символічне посилання вже відсутнє: $dst"
     fi
 }
 
@@ -756,7 +892,7 @@ add_one() {
         local link_target
         link_target=$(realpath -m -- "$abs") || return 1
         if is_within "$link_target" "$DOTFILES_DIR"; then
-            log "пропущено символічне посилання, яке вже веде до репозиторію: $abs"
+            log "пропущено: посилання вже веде до репозиторію: $abs"
             return 0
         fi
     elif [[ -d $abs ]]; then
@@ -783,6 +919,9 @@ add_one() {
     local pkgroot phys_parent probe
     if [[ -d $DOTFILES_DIR/$pkg ]]; then
         pkgroot=$(canon_existing_dir "$DOTFILES_DIR/$pkg") || return 1
+    elif ((ADD_CREATE)); then
+        # Новий пакет: каталог створиться під час перенесення, межі перевіряємо від кореня.
+        pkgroot="$DOTFILES_DIR"
     else
         ((DRY_RUN)) || {
             warn "каталог пакета відсутній: $DOTFILES_DIR/$pkg"
@@ -812,14 +951,16 @@ add_one() {
         }
     fi
     [[ ! -e $dest && ! -L $dest ]] || {
-        warn "у репозиторії вже існує: $dest"
+        warn "у dotfiles уже існує «$pkg» — виберіть інше ім’я пакета або видаліть наявний об’єкт: $pkg/$rel"
         return 1
     }
     if ((DRY_RUN)); then
-        log "перенести $abs -> $dest та створити символічне посилання"
+        plan "перенести $abs -> $dest і створити символічне посилання"
         return 0
     fi
     mkdir -p -- "$parent" || return 1
+    # Пакет міг бути створений цим самим mkdir; перевіряємо межі вже від реального каталогу.
+    pkgroot=$(canon_existing_dir "$DOTFILES_DIR/$pkg") || return 1
     phys_parent=$(canon_existing_dir "$parent") || return 1
     is_within "$phys_parent" "$pkgroot" || {
         warn "шлях пакета виходить за його межі через символічне посилання: $parent"
@@ -830,20 +971,29 @@ add_one() {
         rollback_add "$dest" "$abs" || true
         return 1
     fi
+    ok "перенесено до пакета «$pkg»: $abs -> $dest"
 }
 
 # Обробляє add для одного або кількох шляхів. У file-режимі каталог розгортається
 # на файли та символічне посилання; порожні каталоги навмисно не додаються.
-cmd_add() {
-    (($# >= 2)) || die 'синтаксис: dotm add ПАКЕТ ШЛЯХ [ШЛЯХ...]'
+# Перевіряє назву пакета для add/extend і встановлює ADD_PKGDIR.
+# Каталог пакета не створює: для add його створить add_one під час перенесення.
+prepare_add_pkg() {
     local pkg=$1
-    shift
     [[ $pkg != */* && $pkg != . && $pkg != .. ]] || die 'некоректна назва пакета'
     is_ignored "$pkg" && die "пакет виключено списком IGNORE: $pkg"
-    local pkgdir="$DOTFILES_DIR/$pkg"
-    if [[ -L $pkgdir ]]; then die "каталог пакета не може бути символічним посиланням: $pkgdir"; fi
-    [[ -d $pkgdir ]] || run mkdir -p -- "$pkgdir"
-    local input abs p tmp
+    ADD_PKGDIR="$DOTFILES_DIR/$pkg"
+    [[ ! -L $ADD_PKGDIR ]] || die "каталог пакета не може бути символічним посиланням: $ADD_PKGDIR"
+    [[ ! (-e $ADD_PKGDIR && ! -d $ADD_PKGDIR) ]] ||
+        die "ім’я пакета «$pkg» уже зайняте не каталогом — виберіть інше ім’я: $ADD_PKGDIR"
+}
+
+# Переносить один або кілька шляхів у пакет; спільне ядро add і extend.
+# У файловому режимі каталог розгортається на файли та символічні посилання;
+# порожні каталоги навмисно не додаються.
+add_paths() {
+    local pkg=$1 input abs p tmp
+    shift
     for input in "$@"; do
         if [[ $input = /* ]]; then
             abs=$(canon_entry "$input") || {
@@ -870,6 +1020,30 @@ cmd_add() {
         fi
     done
     return 0
+}
+
+# add створює лише новий пакет: якщо пакет уже є, команда завершується помилкою.
+cmd_add() {
+    (($# >= 2)) || die 'синтаксис: dotm add ПАКЕТ ШЛЯХ [ШЛЯХ...]'
+    local pkg=$1
+    shift
+    prepare_add_pkg "$pkg"
+    [[ ! -e $ADD_PKGDIR ]] ||
+        die "у dotfiles уже існує «$pkg» — виберіть інше ім’я пакета або доповніть наявний: dotm extend $pkg ШЛЯХ…"
+    ADD_CREATE=1
+    add_paths "$pkg" "$@"
+}
+
+# extend доповнює наявний пакет і ніколи не створює новий.
+cmd_extend() {
+    (($# >= 2)) || die 'синтаксис: dotm extend ПАКЕТ ШЛЯХ [ШЛЯХ...]'
+    local pkg=$1
+    shift
+    prepare_add_pkg "$pkg"
+    [[ -d $ADD_PKGDIR ]] ||
+        die "пакета «$pkg» немає в dotfiles — створіть його: dotm add $pkg ШЛЯХ…"
+    ADD_CREATE=0
+    add_paths "$pkg" "$@"
 }
 
 # Виводить доступні пакети за алфавітом без урахування регістру.
@@ -913,7 +1087,7 @@ cmd_doctor() {
         problems=1
     fi
     packages
-    printf 'Інформація: пакетів знайдено — %d\n' "${#PKGS[@]}"
+    log "пакетів знайдено: ${#PKGS[@]}"
     local tmp
     tmp=$(mktemp) || die 'не вдалося створити тимчасовий файл'
     TMP_FILES+=("$tmp")
@@ -936,7 +1110,7 @@ cmd_doctor() {
 main() {
     local -a args=() positional=()
     local arg command='' end_opts=0
-    load_nofold || die 'помилка DOTM_NOFOLD'
+    load_nofold
     for arg in "$@"; do
         if ((end_opts)); then
             args+=("$arg")
@@ -947,6 +1121,8 @@ main() {
             -f | --file) MODE='file' ;;
             -d | --dir) MODE='dir' ;;
             -b | --backup) BACKUP_AUTO=1 ;;
+            --no-backup) NO_BACKUP=1 ;;
+            --update) UPDATE=1 ;;
             -n | --dry-run) DRY_RUN=1 ;;
             -a | --all) ALL=1 ;;
             -h | --help)
@@ -966,9 +1142,13 @@ main() {
         usage_short
         return 0
     }
-    init_colors || die 'не вдалося налаштувати кольори'
+    ((BACKUP_AUTO && NO_BACKUP)) && die 'опції --backup і --no-backup несумісні'
+    init_colors
     command=${args[0]}
     positional=("${args[@]:1}")
+    if ((UPDATE)) && [[ $command != add ]]; then
+        die 'опція --update застосовується лише до add'
+    fi
     case $command in
         list)
             validate_roots
@@ -986,7 +1166,13 @@ main() {
             validate_roots
             ((${#positional[@]} >= 2)) || die 'потрібні ПАКЕТ і щонайменше один ШЛЯХ'
             lock
-            cmd_add "${positional[@]}"
+            if ((UPDATE)); then cmd_extend "${positional[@]}"; else cmd_add "${positional[@]}"; fi
+            ;;
+        extend)
+            validate_roots
+            ((${#positional[@]} >= 2)) || die 'потрібні ПАКЕТ і щонайменше один ШЛЯХ'
+            lock
+            cmd_extend "${positional[@]}"
             ;;
         link | unlink | status)
             validate_roots

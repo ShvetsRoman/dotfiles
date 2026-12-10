@@ -22,13 +22,14 @@ for description in \
     'Підключити пакети до цільового HOME' \
     'Безпечно відключити символічні посилання' \
     'Перевірити стан підключення пакетів' \
-    'Додати файли з HOME до пакета' \
+    'Створити новий пакет із файлів HOME' \
+    'Доповнити наявний пакет новими файлами з HOME' \
     'Показати доступні пакети репозиторію' \
     'Показати шляхи репозиторію' \
     'Перевірити залежності, доступи'; do
     grep -Fq "$description" <<<"$short_help" || fail "short help missing command description: $description"
 done
-for option in '-f, --file' '-d, --dir' '-b, --backup' '-n, --dry-run' '-a, --all' '-h, --help' '-V, --version' '--color' '--no-color'; do
+for option in '-f, --file' '-d, --dir' '-b, --backup' '--no-backup' '-n, --dry-run' '-a, --all' '-h, --help' '-V, --version' '--color' '--no-color'; do
     grep -Fq -- "$option" <<<"$short_help" || fail "short help missing option: $option"
 done
 grep -Fq 'БЕЗПЕКА ТА ПОВЕДІНКА' <<<"$full_help" || fail 'full help missing capabilities'
@@ -54,6 +55,16 @@ run -b link editor
 [[ -L "$H/.config/nvim/init.lua" ]] || fail 'file-mode link'
 [[ -f "$T/backup/editor/.config/nvim/init.lua" ]] || fail 'conflict backup'
 pass 'file mode and conflict backup'
+
+# --no-backup видаляє конфлікт без резервної копії, а -b разом із ним заборонено.
+mkdir -p "$R/plain/.config/plain" "$H/.config/plain"
+printf 'repo\n' >"$R/plain/.config/plain/item"
+printf 'user\n' >"$H/.config/plain/item"
+run --no-backup link plain
+[[ -L "$H/.config/plain/item" ]] || fail '--no-backup link failed'
+[[ ! -e "$T/backup/plain/.config/plain/item" ]] || fail '--no-backup created a backup copy'
+if run -b --no-backup link plain >/dev/null 2>&1; then fail '--backup and --no-backup accepted together'; fi
+pass '--no-backup replaces conflict without backup'
 
 # Каталожний режим підключає керований каталог, а .config залишається контейнером.
 rm -rf "$H/.config/nvim"
@@ -86,10 +97,52 @@ pass 'directory-link conflict detection'
 # Add переносить файл у пакет і створює зворотний symlink.
 mkdir -p "$H/.config/zsh"
 echo zsh >"$H/.config/zsh/.zshrc"
-run add shell "$H/.config/zsh/.zshrc"
+add_out=$(run add shell "$H/.config/zsh/.zshrc")
 [[ -L "$H/.config/zsh/.zshrc" ]] || fail 'add symlink'
 [[ -f "$R/shell/.config/zsh/.zshrc" ]] || fail 'add repository file'
+grep -Fq 'перенесено до пакета' <<<"$add_out" || fail 'add success message missing'
 pass 'add file'
+
+# Повторний add у наявний пакет заборонено: підказка взяти інше ім’я або extend.
+rm -f "$H/.config/zsh/.zshrc"
+echo again >"$H/.config/zsh/.zshrc"
+if add_err=$(run add shell "$H/.config/zsh/.zshrc" 2>&1); then fail 'add into existing package unexpectedly succeeded'; fi
+grep -Fq 'у dotfiles уже існує «shell»' <<<"$add_err" || fail 'add message does not name the existing package'
+grep -Fq 'extend' <<<"$add_err" || fail 'add message does not suggest extend'
+[[ -f "$H/.config/zsh/.zshrc" ]] || fail 'failed add moved the source file'
+pass 'add refuses an existing package'
+
+# extend доповнює наявний пакет новим шляхом.
+echo profile >"$H/.config/zsh/.zprofile"
+ext_out=$(run extend shell "$H/.config/zsh/.zprofile")
+[[ -L "$H/.config/zsh/.zprofile" ]] || fail 'extend link'
+[[ -f "$R/shell/.config/zsh/.zprofile" ]] || fail 'extend repository file'
+grep -Fq 'перенесено до пакета «shell»' <<<"$ext_out" || fail 'extend success message missing'
+pass 'extend adds a new path to an existing package'
+
+# extend не створює новий пакет.
+if run extend ghost "$H/.config/zsh/.zprofile" >/dev/null 2>&1; then fail 'extend created a missing package'; fi
+[[ ! -e "$R/ghost" ]] || fail 'extend left a package directory'
+pass 'extend refuses a missing package'
+
+# extend на шлях, який уже є в пакеті, дає зрозуміле попередження.
+if ext_err=$(run extend shell "$H/.config/zsh/.zshrc" 2>&1); then fail 'extend path conflict unexpectedly succeeded'; fi
+grep -Fq 'у dotfiles уже існує «shell»' <<<"$ext_err" || fail 'extend conflict message does not name the package'
+grep -Fq 'виберіть інше' <<<"$ext_err" || fail 'extend conflict message is not clear'
+[[ -f "$H/.config/zsh/.zshrc" ]] || fail 'extend conflict moved the source file'
+pass 'extend suggests another package name on path conflict'
+
+# add --update працює як extend, а --update з іншими командами заборонено.
+echo rc >"$H/.config/zsh/.zshrc-alias"
+run add --update shell "$H/.config/zsh/.zshrc-alias"
+[[ -L "$H/.config/zsh/.zshrc-alias" ]] || fail 'add --update alias failed'
+if run --update link shell >/dev/null 2>&1; then fail '--update accepted for non-add command'; fi
+pass 'add --update alias equals extend'
+
+# Невдалий add не залишає порожній каталог пакета.
+if run add empty-pkg "$H/.config/does-not-exist" >/dev/null 2>&1; then fail 'add with missing source succeeded'; fi
+[[ ! -e "$R/empty-pkg" ]] || fail 'failed add left an empty package directory'
+pass 'failed add leaves no package directory'
 
 # Пробіли та символи нового рядка в іменах обробляються через NUL-розділення.
 mkdir -p "$R/odd/.config/test"
@@ -100,8 +153,10 @@ pass 'NUL-safe paths'
 
 # Dry-run не повинен змінювати файлову систему.
 rm -f "$H/.config/test/file with spaces"
-run -n link odd >/dev/null
+dry_out=$(run -n link odd 2>&1)
 [[ ! -e "$H/.config/test/file with spaces" ]] || fail 'dry-run mutated target'
+grep -Fq '[попередній перегляд]' <<<"$dry_out" || fail 'dry-run action is not labeled'
+grep -Fq 'створити символічне посилання:' <<<"$dry_out" || fail 'dry-run link plan is unclear'
 pass 'dry-run'
 
 # Symlink замість каталогу пакета має відхилятися.
@@ -150,7 +205,7 @@ pass 'unlink target-boundary protection'
 # Відхиляємо symlink підкаталогу пакета до того, як add запише щось за його межами.
 mkdir -p "$R/unsafe" "$T/outside-package" "$H/.config/unsafe"
 ln -s "$T/outside-package" "$R/unsafe/.config"
-if run add unsafe "$H/.config/unsafe/file" >/dev/null 2>&1; then fail 'package subdirectory symlink accepted'; fi
+if run extend unsafe "$H/.config/unsafe/file" >/dev/null 2>&1; then fail 'package subdirectory symlink accepted'; fi
 [[ ! -e "$T/outside-package/unsafe/file" ]] || fail 'add escaped package root'
 pass 'package subdirectory symlink rejected'
 
