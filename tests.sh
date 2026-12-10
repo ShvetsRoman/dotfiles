@@ -396,6 +396,33 @@ plain=$(NO_COLOR=1 DOTFILES_DIR="$R" DOTM_TARGET="$H" DOTM_BACKUP="$T/backup" "$
 [[ "$plain" != *$'\033['* ]] || fail 'NO_COLOR did not disable colors'
 pass 'керування кольорами та NO_COLOR'
 
+# Повідомлення «символічне посилання вже існує» має жовтий префікс dotm:.
+mkdir -p "$R/notice/.config/notice" "$H/.config/notice"
+printf 'notice\n' >"$R/notice/.config/notice/file"
+run link notice >/dev/null
+notice_out=$(run --color link notice)
+[[ "$notice_out" == *$'\033[1;33mdotm:'* ]] || fail 'existing link notice prefix is not yellow'
+[[ "$notice_out" == *'символічне посилання вже існує'* ]] || fail 'existing link notice text missing'
+notice_plain=$(run --no-color link notice)
+[[ "$notice_plain" != *$'\033['* ]] || fail 'existing link notice ignored --no-color'
+pass 'existing link notice uses a yellow prefix'
+
+# Повідомлення «символічне посилання вже відсутнє» теж має жовтий префікс.
+run unlink notice >/dev/null
+notice_gone=$(run --color unlink notice)
+[[ "$notice_gone" == *$'\033[1;33mdotm:'* ]] || fail 'missing link notice prefix is not yellow'
+[[ "$notice_gone" == *'символічне посилання вже відсутнє'* ]] || fail 'missing link notice text missing'
+pass 'missing link notice uses a yellow prefix'
+
+# add пропускає шлях, який уже веде до репозиторію, і теж попереджає жовтим.
+run link notice >/dev/null
+notice_skip=$(run --color add noticedup "$H/.config/notice/file") ||
+    fail 'add of an already linked path failed'
+[[ "$notice_skip" == *$'\033[1;33mdotm:'* ]] || fail 'add skip notice prefix is not yellow'
+[[ "$notice_skip" == *'посилання вже веде до репозиторію'* ]] || fail 'add skip notice text missing'
+[[ ! -e "$R/noticedup" ]] || fail 'add skip created an empty package'
+pass 'add skip notice uses a yellow prefix'
+
 # Список пакетів має сортуватися за алфавітом без урахування регістру.
 SR="$T/sort-repo"
 SH="$T/sort-home"
