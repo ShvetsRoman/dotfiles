@@ -6,7 +6,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 # Версія скрипта; оновлюється разом із релізом.
-VERSION='0.2.0'
+VERSION='0.2.1'
 readonly VERSION
 # Визначаємо справжнє розташування скрипта, навіть якщо його запускають через символічне посилання.
 SOURCE_PATH=${BASH_SOURCE[0]}
@@ -25,12 +25,22 @@ DOTFILES_DIR="${DOTFILES_DIR:-}"
 # Каталог, який вважаємо цільовим HOME; зазвичай це справжній $HOME.
 # Спочатку беремо явно заданий шлях.
 # Якщо змінна не задана або порожня — використовуємо HOME.
+TARGET_EXPLICIT=0
 TARGET="${DOTM_TARGET:-}"
-[[ -n $TARGET ]] || TARGET="$HOME"
+if [[ -n $TARGET ]]; then
+    TARGET_EXPLICIT=1
+else
+    TARGET="$HOME"
+fi
 # Каталог для резервних копій конфліктів.
 # Якщо шлях не задано або він порожній — формуємо каталог із часовою міткою.
+BACKUP_EXPLICIT=0
 BACKUP="${DOTM_BACKUP:-}"
-[[ -n $BACKUP ]] || BACKUP="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+if [[ -n $BACKUP ]]; then
+    BACKUP_EXPLICIT=1
+else
+    BACKUP="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+fi
 # Прапорці поточного запуску; значення встановлюються під час розбору CLI.
 DRY_RUN=0
 BACKUP_AUTO=0
@@ -236,6 +246,7 @@ usage_full() {
   DOTM_NOFOLD    Список каталогів-контейнерів, вміст яких підключається окремо.
   DOTM_COLOR     Режим кольорів: auto|always|never (типово auto).
   NO_COLOR       Якщо задано — кольори вимкнено.
+  DOTM_ALLOW_ROOT Якщо 1 — дозволити root змінювати TARGET поза /root (небезпечно).
 
 ПРИКЛАДИ
   dotm list                         Показати пакети.
@@ -258,6 +269,10 @@ usage_full() {
   - Без TTY конфлікти лише пропускаються: видалення потребує інтерактивного підтвердження
     або явної опції --no-backup.
   - --no-backup видаляє конфлікти без резервної копії та без запиту; дію не можна скасувати.
+  - Під root зміни дозволені лише в домашньому каталозі root (/root):
+    TARGET, BACKUP, DOTFILES_DIR і lock-файли мають залишатися там.
+    Читальні команди (list, where, doctor, status) не обмежуються.
+  - Свідомий обхід root-обмеження: DOTM_ALLOW_ROOT=1 (небезпечно).
   - Одночасні операції dotm блокуються через flock.
   - Усі операції обмежуються перевіреними коренями репозиторію та TARGET.
 
@@ -381,6 +396,63 @@ canon_path() {
 is_within() { [[ $1 == "$2" || $1 == "$2/"* ]]; }
 # Повертає успіх, якщо dst є символічним посиланням саме на src.
 is_our_link() { [[ -L $1 && $(readlink -- "$1") == "$2" ]]; }
+
+# Визначає домашній каталог root за passwd, а не за успадкованим HOME.
+# Це важливо для sudo -s / sudo ./dotm, де HOME може залишитися користувацьким.
+root_home_dir() {
+    local home
+    home=$(awk -F: '$3 == 0 { print $6; exit }' /etc/passwd 2>/dev/null) || home=''
+    [[ -n $home ]] || home=/root
+    canon_existing_dir "$home"
+}
+
+# Для root типово підставляємо саме /root замість успадкованого HOME.
+# Явно задані DOTM_TARGET/DOTM_BACKUP не перезаписуємо, але змінювальні
+# команди нижче все одно перевірять, що вони не виходять за межі /root.
+apply_root_defaults() {
+    ((EUID == 0)) || return 0
+    [[ ${DOTM_ALLOW_ROOT:-0} == 1 ]] && return 0
+    local root_home
+    root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
+    if ((! TARGET_EXPLICIT)); then TARGET="$root_home"; fi
+    if ((! BACKUP_EXPLICIT)); then
+        BACKUP="$root_home/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+    fi
+}
+
+# Під root дозволяємо змінювати лише домашній каталог root:
+# TARGET, BACKUP і DOTFILES_DIR мають бути в /root.
+# Викликається перед створенням lock, тобто для всіх команд, що можуть писати.
+require_root_sandbox() {
+    ((EUID == 0)) || return 0
+    [[ ${DOTM_ALLOW_ROOT:-0} == 1 ]] && return 0
+    local root_home
+    root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
+    is_within "$TARGET" "$root_home" ||
+        die "root: зміни дозволені лише в $root_home; TARGET=$TARGET (обхід: DOTM_ALLOW_ROOT=1)"
+    is_within "$BACKUP" "$root_home" ||
+        die "root: BACKUP має бути в $root_home: $BACKUP (обхід: DOTM_ALLOW_ROOT=1)"
+    is_within "$DOTFILES_DIR" "$root_home" ||
+        die "root: DOTFILES_DIR має бути в $root_home: $DOTFILES_DIR (обхід: DOTM_ALLOW_ROOT=1)"
+}
+
+# Тримаємо тимчасові файли root у /root, щоб навіть службові записи не виходили назовні.
+prepare_root_tmpdir() {
+    ((EUID == 0)) || return 0
+    local root_home tmpdir phys
+    root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
+    tmpdir="$root_home/.cache/dotm/tmp"
+    phys=$(nearest_parent_phys "$tmpdir") || die 'не вдалося перевірити TMPDIR для root'
+    is_within "$phys" "$root_home" ||
+        die "root: TMPDIR виходить за $root_home: $tmpdir"
+    [[ ! -L $tmpdir ]] || die "root: TMPDIR є символічним посиланням: $tmpdir"
+    mkdir -p -- "$tmpdir" || die "не вдалося створити TMPDIR для root: $tmpdir"
+    phys=$(canon_existing_dir "$tmpdir") || die "не вдалося нормалізувати TMPDIR: $tmpdir"
+    is_within "$phys" "$root_home" ||
+        die "root: TMPDIR виходить за $root_home: $phys"
+    chmod 700 -- "$tmpdir" || die "не вдалося захистити TMPDIR: $tmpdir"
+    export TMPDIR="$tmpdir"
+}
 
 # Перевіряємо кореневі шляхи до будь-якої операції з файлами.
 # Це запобігає роботі, якщо репозиторій опинився всередині TARGET або навпаки.
@@ -525,17 +597,35 @@ walk_pkg() {
 # Не дозволяємо двом процесам dotm одночасно змінювати той самий репозиторій.
 # flock бере блокування на рівні користувача й автоматично звільняє його після завершення.
 lock() {
+    local cmd=${1:-}
     command -v flock >/dev/null 2>&1 || die 'потрібна системна утиліта flock (util-linux)'
-    local lock_id
+    # status лише читає TARGET; його lock і TMPDIR усе одно залишаються в /root.
+    [[ $cmd == status ]] || require_root_sandbox
+    local lock_id lockdir lockfile root_home phys
     lock_id=$(printf '%s' "$DOTFILES_DIR" | cksum)
     lock_id=${lock_id%% *}
-    local lockdir="${XDG_RUNTIME_DIR:-}"
-    if [[ ! -d $lockdir || ! -O $lockdir || ! -w $lockdir ]]; then
-        lockdir="$HOME/.cache/dotm/locks"
+    if ((EUID == 0)); then
+        # Для root lock завжди в /root, навіть якщо XDG_RUNTIME_DIR успадковано.
+        root_home=$(root_home_dir) || die 'не вдалося визначити домашній каталог root'
+        lockdir="$root_home/.cache/dotm/locks"
+        phys=$(nearest_parent_phys "$lockdir") || die 'не вдалося перевірити каталог блокування'
+        is_within "$phys" "$root_home" ||
+            die "root: каталог блокування виходить за $root_home: $lockdir"
+        [[ ! -L $lockdir ]] || die "root: каталог блокування є символічним посиланням: $lockdir"
         mkdir -p -- "$lockdir" || die 'не вдалося створити каталог блокування'
         chmod 700 -- "$lockdir" || die 'не вдалося захистити каталог блокування'
+        phys=$(canon_existing_dir "$lockdir") || die 'не вдалося нормалізувати каталог блокування'
+        is_within "$phys" "$root_home" ||
+            die "root: каталог блокування виходить за $root_home: $phys"
+    else
+        lockdir="${XDG_RUNTIME_DIR:-}"
+        if [[ ! -d $lockdir || ! -O $lockdir || ! -w $lockdir ]]; then
+            lockdir="$HOME/.cache/dotm/locks"
+            mkdir -p -- "$lockdir" || die 'не вдалося створити каталог блокування'
+            chmod 700 -- "$lockdir" || die 'не вдалося захистити каталог блокування'
+        fi
     fi
-    local lockfile="$lockdir/dotm-${UID}-${lock_id}.lock"
+    lockfile="$lockdir/dotm-${UID}-${lock_id}.lock"
     [[ ! -L $lockfile ]] || die 'lock-файл є символічним посиланням; відмовляюся його відкривати'
     exec {LOCK_FD}>>"$lockfile" || die 'не вдалося відкрити lock-файл'
     flock -n "$LOCK_FD" || die 'вже працює інший процес dotm'
@@ -1143,9 +1233,13 @@ main() {
         return 0
     }
     ((BACKUP_AUTO && NO_BACKUP)) && die 'опції --backup і --no-backup несумісні'
+    apply_root_defaults
     init_colors
     command=${args[0]}
     positional=("${args[@]:1}")
+    case $command in
+        list | doctor | link | unlink | status | add | extend) prepare_root_tmpdir ;;
+    esac
     if ((UPDATE)) && [[ $command != add ]]; then
         die 'опція --update застосовується лише до add'
     fi
@@ -1165,18 +1259,18 @@ main() {
         add)
             validate_roots
             ((${#positional[@]} >= 2)) || die 'потрібні ПАКЕТ і щонайменше один ШЛЯХ'
-            lock
+            lock add
             if ((UPDATE)); then cmd_extend "${positional[@]}"; else cmd_add "${positional[@]}"; fi
             ;;
         extend)
             validate_roots
             ((${#positional[@]} >= 2)) || die 'потрібні ПАКЕТ і щонайменше один ШЛЯХ'
-            lock
+            lock extend
             cmd_extend "${positional[@]}"
             ;;
         link | unlink | status)
             validate_roots
-            lock
+            lock "$command"
             cmd_link_unlink_status "$command" "${positional[@]}"
             ;;
         *)

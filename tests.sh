@@ -209,6 +209,137 @@ if run extend unsafe "$H/.config/unsafe/file" >/dev/null 2>&1; then fail 'packag
 [[ ! -e "$T/outside-package/unsafe/file" ]] || fail 'add escaped package root'
 pass 'package subdirectory symlink rejected'
 
+# Під root зміни мають залишатися в домашньому каталозі root, а не в HOME користувача.
+if command -v unshare >/dev/null 2>&1 && unshare -r -m true 2>/dev/null; then
+    NS_REPO="$T/root-ns-repo"
+    NS_HOME="$T/root-ns-home"
+    NS_ROOT="$T/root-ns-root"
+    mkdir -p "$NS_REPO/rootpkg/.config/rootpkg" "$NS_REPO/externalpkg/.config/externalpkg" \
+        "$NS_HOME" "$NS_ROOT/repo/rootpkg/.config/rootpkg"
+    printf 'root\n' >"$NS_REPO/rootpkg/.config/rootpkg/file"
+    printf 'external\n' >"$NS_REPO/externalpkg/.config/externalpkg/file"
+    printf 'root-repo\n' >"$NS_ROOT/repo/rootpkg/.config/rootpkg/file"
+
+    if ! unshare -r -m bash -c 'mount --bind "$1" /root' _ "$NS_ROOT" 2>/dev/null; then
+        printf '[ПРОПУЩЕНО] root confinement (bind mount недоступний)\n'
+    else
+        # link під root не може використовувати репозиторій поза /root.
+        if link_err=$(unshare -r -m env -u DOTM_TARGET -u DOTM_BACKUP -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR="$NS_REPO" DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" link externalpkg 2>&1); then
+            fail 'root link accepted a repository outside /root'
+        fi
+        grep -Fq 'root: DOTFILES_DIR має бути в /root' <<<"$link_err" ||
+            fail 'root link repository error is not clear'
+        [[ ! -e "$NS_ROOT/.config/externalpkg/file" ]] || fail 'failed root link created a link'
+        pass 'root link refuses a repository outside /root'
+
+        # link під root: TARGET/BACKUP автоматично /root, репозиторій теж у /root.
+        root_out=$(unshare -r -m env -u DOTM_TARGET -u DOTM_BACKUP -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR=/root/repo DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" link rootpkg 2>&1) || fail "root link failed: $root_out"
+        [[ -L "$NS_ROOT/.config/rootpkg/file" ]] || fail 'root link was not created in /root'
+        [[ ! -e "$NS_HOME/.config/rootpkg/file" ]] || fail 'root link touched the invoking user HOME'
+        [[ -d "$NS_ROOT/.cache/dotm/locks" ]] || fail 'root lock file is not in /root'
+        [[ ! -e "$NS_HOME/.cache/dotm" ]] || fail 'root lock directory was created in user HOME'
+        pass 'root link is confined to /root'
+
+        # unlink під root працює з репозиторієм у /root.
+        unlink_out=$(unshare -r -m env -u DOTM_TARGET -u DOTM_BACKUP -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR=/root/repo DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" unlink rootpkg 2>&1) || fail "root unlink failed: $unlink_out"
+        [[ ! -e "$NS_ROOT/.config/rootpkg/file" ]] || fail 'root unlink did not remove the link'
+        pass 'root unlink works with a repository in /root'
+
+        # unlink під root не може використовувати репозиторій поза /root.
+        mkdir -p "$NS_ROOT/.config/externalpkg"
+        ln -s "$NS_REPO/externalpkg/.config/externalpkg/file" "$NS_ROOT/.config/externalpkg/file"
+        if unlink_err=$(unshare -r -m env -u DOTM_TARGET -u DOTM_BACKUP -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR="$NS_REPO" DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" unlink externalpkg 2>&1); then
+            fail 'root unlink accepted a repository outside /root'
+        fi
+        grep -Fq 'root: DOTFILES_DIR має бути в /root' <<<"$unlink_err" ||
+            fail 'root unlink repository error is not clear'
+        [[ -L "$NS_ROOT/.config/externalpkg/file" ]] || fail 'refused root unlink removed a link'
+        pass 'root unlink refuses a repository outside /root'
+
+        # Явно чужий TARGET під root заборонено.
+        if root_err=$(unshare -r -m env -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR=/root/repo DOTM_TARGET="$NS_HOME" \
+            DOTM_BACKUP=/root/backup DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" link rootpkg 2>&1); then
+            fail 'root link accepted a foreign TARGET'
+        fi
+        grep -Fq 'root: зміни дозволені лише в /root' <<<"$root_err" ||
+            fail 'root foreign TARGET error is not clear'
+        [[ ! -e "$NS_HOME/.config/rootpkg/file" ]] || fail 'failed root link touched user HOME'
+        pass 'root refuses a foreign TARGET'
+
+        # BACKUP поза /root під root теж заборонений.
+        if backup_err=$(unshare -r -m env -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR=/root/repo DOTM_TARGET=/root \
+            DOTM_BACKUP="$NS_HOME/backup" DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" link rootpkg 2>&1); then
+            fail 'root link accepted a BACKUP outside /root'
+        fi
+        grep -Fq 'root: BACKUP має бути в /root' <<<"$backup_err" ||
+            fail 'root foreign BACKUP error is not clear'
+        [[ ! -e "$NS_HOME/backup" ]] || fail 'failed root link created a backup outside /root'
+        pass 'root refuses a BACKUP outside /root'
+
+        # status може читати чужий TARGET, але lock і TMPDIR усе одно в /root.
+        status_out=$(unshare -r -m env -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR="$NS_REPO" DOTM_TARGET="$NS_HOME" \
+            DOTM_BACKUP=/root/backup DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" status rootpkg 2>&1) || fail "root status failed: $status_out"
+        grep -Fq '[ВІДСУТНЄ]' <<<"$status_out" || fail 'root status did not read the requested TARGET'
+        [[ ! -e "$NS_HOME/.cache/dotm" ]] || fail 'root status wrote a lock directory to user HOME'
+        pass 'root status reads a foreign TARGET without writing there'
+
+        # add під root не може змінювати репозиторій поза /root.
+        printf 'add\n' >"$NS_ROOT/source"
+        if add_err=$(unshare -r -m env -u DOTM_TARGET -u DOTM_BACKUP -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR="$NS_REPO" DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" add rootadd /root/source 2>&1); then
+            fail 'root add accepted a repository outside /root'
+        fi
+        grep -Fq 'root: DOTFILES_DIR має бути в /root' <<<"$add_err" ||
+            fail 'root add repository error is not clear'
+        [[ ! -e "$NS_REPO/rootadd" ]] || fail 'failed root add left a package outside /root'
+        pass 'root add refuses a repository outside /root'
+
+        # add під root працює, якщо і TARGET, і репозиторій у /root.
+        printf 'allowed\n' >"$NS_ROOT/item"
+        add_out=$(unshare -r -m env -u DOTM_TARGET -u DOTM_BACKUP -u DOTM_ALLOW_ROOT \
+            HOME="$NS_HOME" DOTFILES_DIR=/root/repo DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" add rootok /root/item 2>&1) || fail "root add inside /root failed: $add_out"
+        [[ -f "$NS_ROOT/repo/rootok/item" ]] || fail 'root add did not write the repository in /root'
+        [[ -L "$NS_ROOT/item" ]] || fail 'root add did not create the reverse link'
+        pass 'root add is allowed inside /root'
+
+        # Свідомий обхід для нестандартних сценаріїв.
+        bypass_out=$(unshare -r -m env HOME="$NS_HOME" DOTFILES_DIR="$NS_REPO" \
+            DOTM_TARGET="$NS_HOME" DOTM_BACKUP="$T/root-ns-bypass" DOTM_ALLOW_ROOT=1 \
+            DOTM_COLOR=never FAKE_ROOT="$NS_ROOT" \
+            bash -c 'mount --bind "$FAKE_ROOT" /root || exit 99; exec "$@"' _ \
+            "$DOTM" link rootpkg 2>&1) || fail "DOTM_ALLOW_ROOT bypass failed: $bypass_out"
+        [[ -L "$NS_HOME/.config/rootpkg/file" ]] || fail 'DOTM_ALLOW_ROOT did not bypass the sandbox'
+        pass 'DOTM_ALLOW_ROOT bypasses the root sandbox'
+    fi
+else
+    printf '[ПРОПУЩЕНО] root confinement (unshare недоступний)\n'
+fi
+
 # Status без назви пакета перевіряє всі пакети.
 run status >/dev/null
 pass 'status all packages'
