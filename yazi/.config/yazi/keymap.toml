@@ -24,6 +24,16 @@ run  = "cd ~/00_setup/settings/dotfiles"
 desc = "Перейти в репозиторій dotfiles"
 
 [[mgr.prepend_keymap]]
+on   = "C"
+run  = "plugin compress"
+desc = "Створити архів із вибраного або поточного"
+
+[[mgr.prepend_keymap]]
+on   = "E"
+run  = "plugin extract-to"
+desc = "Розпакувати архів у вибрану папку"
+
+[[mgr.prepend_keymap]]
 on   = "<Esc>"
 run  = "escape"
 desc = "Вийти з visual-режиму, скинути виділення або скасувати пошук"

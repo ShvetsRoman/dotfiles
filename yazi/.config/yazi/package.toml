@@ -23,6 +23,11 @@ use = "llanosrocas/githead"
 rev = "317d09f"
 hash = "41dc37a724b2afd21da4f1ea6c1182d8"
 
+[[plugin.deps]]
+use = "KKV9/compress"
+rev = "80e5268"
+hash = "868db729374b97871bc30b96d0e9061f"
+
 [[flavor.deps]]
 use = "AdithyanA2005/nord"
 rev = "5bafa82"
