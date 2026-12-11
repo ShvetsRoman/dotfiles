@@ -42,10 +42,7 @@ alias mc='LANG=C.UTF-8 LC_ALL=C.UTF-8 mc'
 # FILE MANAGERS
 # Yazi.
 alias y='yazi'
-
-# Superfile.
-alias fm='spf'
-alias fmh='spf "$HOME"'
+alias fm='yazi'
 
 # TUI APPLICATIONS
 # LazyGit.
