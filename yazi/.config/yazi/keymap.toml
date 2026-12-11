@@ -1,9 +1,599 @@
 [[mgr.prepend_keymap]]
 on   = "f"
 run  = "plugin jump-to-char"
-desc = "Jump to char"
+desc = "Стрибнути до файлу за символом"
 
 [[mgr.prepend_keymap]]
 on   = [ "c", "m" ]
 run  = "plugin chmod"
-desc = "Chmod on selected files"
+desc = "Змінити права вибраних файлів"
+
+[[mgr.prepend_keymap]]
+on   = "F"
+run  = "filter --smart"
+desc = "Фільтрувати файли"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "s" ]
+run  = "cd ~/00_setup"
+desc = "Перейти в ~/00_setup"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "r" ]
+run  = "cd ~/00_setup/settings/dotfiles"
+desc = "Перейти в репозиторій dotfiles"
+
+[[mgr.prepend_keymap]]
+on   = "<Esc>"
+run  = "escape"
+desc = "Вийти з visual-режиму, скинути виділення або скасувати пошук"
+
+[[mgr.prepend_keymap]]
+on   = "<C-[>"
+run  = "escape"
+desc = "Вийти з visual-режиму, скинути виділення або скасувати пошук"
+
+[[mgr.prepend_keymap]]
+on   = "q"
+run  = "quit"
+desc = "Вийти з Yazi"
+
+[[mgr.prepend_keymap]]
+on   = "Q"
+run  = "quit --no-cwd-file"
+desc = "Вийти без запису cwd-file"
+
+[[mgr.prepend_keymap]]
+on   = "<C-c>"
+run  = "close"
+desc = "Закрити поточну вкладку або вийти, якщо вона остання"
+
+[[mgr.prepend_keymap]]
+on   = "<C-z>"
+run  = "suspend"
+desc = "Призупинити Yazi"
+
+[[mgr.prepend_keymap]]
+on   = "k"
+run  = "arrow prev"
+desc = "Попередній файл"
+
+[[mgr.prepend_keymap]]
+on   = "j"
+run  = "arrow next"
+desc = "Наступний файл"
+
+[[mgr.prepend_keymap]]
+on   = "<Up>"
+run  = "arrow prev"
+desc = "Попередній файл"
+
+[[mgr.prepend_keymap]]
+on   = "<Down>"
+run  = "arrow next"
+desc = "Наступний файл"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "g" ]
+run  = "arrow top"
+desc = "Перейти на початок списку"
+
+[[mgr.prepend_keymap]]
+on   = "G"
+run  = "arrow bot"
+desc = "Перейти в кінець списку"
+
+[[mgr.prepend_keymap]]
+on   = "<Home>"
+run  = "arrow top"
+desc = "Перейти на початок списку"
+
+[[mgr.prepend_keymap]]
+on   = "<End>"
+run  = "arrow bot"
+desc = "Перейти в кінець списку"
+
+[[mgr.prepend_keymap]]
+on   = "<C-u>"
+run  = "arrow -50%"
+desc = "Курсор на півекрана вгору"
+
+[[mgr.prepend_keymap]]
+on   = "<C-d>"
+run  = "arrow 50%"
+desc = "Курсор на півекрана вниз"
+
+[[mgr.prepend_keymap]]
+on   = "<C-b>"
+run  = "arrow -100%"
+desc = "Курсор на екран вгору"
+
+[[mgr.prepend_keymap]]
+on   = "<C-f>"
+run  = "arrow 100%"
+desc = "Курсор на екран вниз"
+
+[[mgr.prepend_keymap]]
+on   = "<S-PageUp>"
+run  = "arrow -50%"
+desc = "Курсор на півекрана вгору"
+
+[[mgr.prepend_keymap]]
+on   = "<S-PageDown>"
+run  = "arrow 50%"
+desc = "Курсор на півекрана вниз"
+
+[[mgr.prepend_keymap]]
+on   = "<PageUp>"
+run  = "arrow -100%"
+desc = "Курсор на екран вгору"
+
+[[mgr.prepend_keymap]]
+on   = "<PageDown>"
+run  = "arrow 100%"
+desc = "Курсор на екран вниз"
+
+[[mgr.prepend_keymap]]
+on   = "h"
+run  = "leave"
+desc = "До батьківської папки"
+
+[[mgr.prepend_keymap]]
+on   = "l"
+run  = "enter"
+desc = "Увійти в папку"
+
+[[mgr.prepend_keymap]]
+on   = "<Left>"
+run  = "leave"
+desc = "До батьківської папки"
+
+[[mgr.prepend_keymap]]
+on   = "<Right>"
+run  = "enter"
+desc = "Увійти в папку"
+
+[[mgr.prepend_keymap]]
+on   = "H"
+run  = "back"
+desc = "Попередній каталог (історія)"
+
+[[mgr.prepend_keymap]]
+on   = "L"
+run  = "forward"
+desc = "Наступний каталог (історія)"
+
+[[mgr.prepend_keymap]]
+on   = "<Space>"
+run  = [ "toggle", "arrow 1" ]
+desc = "Виділити/зняти поточний файл"
+
+[[mgr.prepend_keymap]]
+on   = "<C-a>"
+run  = "toggle_all --state=on"
+desc = "Виділити всі файли"
+
+[[mgr.prepend_keymap]]
+on   = "<C-r>"
+run  = "toggle_all"
+desc = "Інвертувати виділення всіх файлів"
+
+[[mgr.prepend_keymap]]
+on   = "v"
+run  = "visual_mode"
+desc = "Visual-режим виділення"
+
+[[mgr.prepend_keymap]]
+on   = "V"
+run  = "visual_mode --unset"
+desc = "Visual-режим зняття виділення"
+
+[[mgr.prepend_keymap]]
+on   = "K"
+run  = "seek -5"
+desc = "Прокрутити прев'ю вгору"
+
+[[mgr.prepend_keymap]]
+on   = "J"
+run  = "seek 5"
+desc = "Прокрутити прев'ю вниз"
+
+[[mgr.prepend_keymap]]
+on   = "<Tab>"
+run  = "spot"
+desc = "Інформація про файл під курсором"
+
+[[mgr.prepend_keymap]]
+on   = "o"
+run  = "open"
+desc = "Відкрити вибране"
+
+[[mgr.prepend_keymap]]
+on   = "O"
+run  = "open --interactive"
+desc = "Відкрити вибране з вибором програми"
+
+[[mgr.prepend_keymap]]
+on   = "<Enter>"
+run  = "open"
+desc = "Відкрити вибране"
+
+[[mgr.prepend_keymap]]
+on   = "<S-Enter>"
+run  = "open --interactive"
+desc = "Відкрити вибране з вибором програми"
+
+[[mgr.prepend_keymap]]
+on   = "y"
+run  = "yank"
+desc = "Копіювати вибране (yank)"
+
+[[mgr.prepend_keymap]]
+on   = "x"
+run  = "yank --cut"
+desc = "Вирізати вибране (yank --cut)"
+
+[[mgr.prepend_keymap]]
+on   = "p"
+run  = "paste"
+desc = "Вставити yanked"
+
+[[mgr.prepend_keymap]]
+on   = "P"
+run  = "paste --force"
+desc = "Вставити yanked із перезаписом"
+
+[[mgr.prepend_keymap]]
+on   = "-"
+run  = "link"
+desc = "Симлінк (абсолютний шлях) на yanked"
+
+[[mgr.prepend_keymap]]
+on   = "_"
+run  = "link --relative"
+desc = "Симлінк (відносний шлях) на yanked"
+
+[[mgr.prepend_keymap]]
+on   = "<C-->"
+run  = "hardlink"
+desc = "Hardlink на yanked"
+
+[[mgr.prepend_keymap]]
+on   = "Y"
+run  = "unyank"
+desc = "Скасувати yank"
+
+[[mgr.prepend_keymap]]
+on   = "X"
+run  = "unyank"
+desc = "Скасувати yank"
+
+[[mgr.prepend_keymap]]
+on   = "d"
+run  = "remove"
+desc = "Перемістити вибране в смітник"
+
+[[mgr.prepend_keymap]]
+on   = "D"
+run  = "remove --permanently"
+desc = "Видалити вибране назавжди"
+
+[[mgr.prepend_keymap]]
+on   = "a"
+run  = "create"
+desc = "Створити файл (папку — зі слешем наприкінці)"
+
+[[mgr.prepend_keymap]]
+on   = "A"
+run  = "bulk_create"
+desc = "Масове створення файлів"
+
+[[mgr.prepend_keymap]]
+on   = "r"
+run  = "rename --cursor=before_ext"
+desc = "Перейменувати вибране"
+
+[[mgr.prepend_keymap]]
+on   = ";"
+run  = "shell --interactive"
+desc = "Виконати shell-команду"
+
+[[mgr.prepend_keymap]]
+on   = ":"
+run  = "shell --block --interactive"
+desc = "Виконати shell-команду (блокувати до завершення)"
+
+[[mgr.prepend_keymap]]
+on   = "."
+run  = "hidden toggle"
+desc = "Показати/сховати приховані файли"
+
+[[mgr.prepend_keymap]]
+on   = "s"
+run  = "search --via=fd"
+desc = "Пошук файлів за іменем через fd"
+
+[[mgr.prepend_keymap]]
+on   = "S"
+run  = "search --via=rg"
+desc = "Пошук за вмістом через rg"
+
+[[mgr.prepend_keymap]]
+on   = "<C-s>"
+run  = "escape --search"
+desc = "Скасувати поточний пошук"
+
+[[mgr.prepend_keymap]]
+on   = "z"
+run  = "plugin fzf"
+desc = "Стрибнути до файлу/папки через fzf"
+
+[[mgr.prepend_keymap]]
+on   = "Z"
+run  = "plugin zoxide"
+desc = "Стрибнути до папки через zoxide"
+
+[[mgr.prepend_keymap]]
+on   = [ "m", "s" ]
+run  = "linemode size"
+desc = "Режим колонки: розмір"
+
+[[mgr.prepend_keymap]]
+on   = [ "m", "p" ]
+run  = "linemode permissions"
+desc = "Режим колонки: права"
+
+[[mgr.prepend_keymap]]
+on   = [ "m", "b" ]
+run  = "linemode btime"
+desc = "Режим колонки: час створення"
+
+[[mgr.prepend_keymap]]
+on   = [ "m", "m" ]
+run  = "linemode mtime"
+desc = "Режим колонки: час зміни"
+
+[[mgr.prepend_keymap]]
+on   = [ "m", "o" ]
+run  = "linemode owner"
+desc = "Режим колонки: власник"
+
+[[mgr.prepend_keymap]]
+on   = [ "m", "n" ]
+run  = "linemode none"
+desc = "Режим колонки: немає"
+
+[[mgr.prepend_keymap]]
+on   = [ "c", "c" ]
+run  = "copy path"
+desc = "Копіювати шлях файлу"
+
+[[mgr.prepend_keymap]]
+on   = [ "c", "C" ]
+run  = "copy url"
+desc = "Копіювати URL файлу"
+
+[[mgr.prepend_keymap]]
+on   = [ "c", "d" ]
+run  = "copy dirpath"
+desc = "Копіювати шлях папки"
+
+[[mgr.prepend_keymap]]
+on   = [ "c", "D" ]
+run  = "copy dirurl"
+desc = "Копіювати URL папки"
+
+[[mgr.prepend_keymap]]
+on   = [ "c", "f" ]
+run  = "copy filename"
+desc = "Копіювати ім'я файлу"
+
+[[mgr.prepend_keymap]]
+on   = [ "c", "n" ]
+run  = "copy name_without_ext"
+desc = "Копіювати ім'я файлу без розширення"
+
+[[mgr.prepend_keymap]]
+on   = "/"
+run  = "find --smart"
+desc = "Знайти наступний файл"
+
+[[mgr.prepend_keymap]]
+on   = "?"
+run  = "find --previous --smart"
+desc = "Знайти попередній файл"
+
+[[mgr.prepend_keymap]]
+on   = "n"
+run  = "find_arrow"
+desc = "Наступне знайдене"
+
+[[mgr.prepend_keymap]]
+on   = "N"
+run  = "find_arrow --previous"
+desc = "Попереднє знайдене"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "m" ]
+run  = [ "sort mtime --reverse=no", "linemode mtime" ]
+desc = "Сортувати за часом зміни"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "M" ]
+run  = [ "sort mtime --reverse=yes", "linemode mtime" ]
+desc = "Сортувати за часом зміни (навпаки)"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "b" ]
+run  = [ "sort btime --reverse=no", "linemode btime" ]
+desc = "Сортувати за часом створення"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "B" ]
+run  = [ "sort btime --reverse=yes", "linemode btime" ]
+desc = "Сортувати за часом створення (навпаки)"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "e" ]
+run  = "sort extension --reverse=no"
+desc = "Сортувати за розширенням"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "E" ]
+run  = "sort extension --reverse=yes"
+desc = "Сортувати за розширенням (навпаки)"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "a" ]
+run  = "sort alphabetical --reverse=no"
+desc = "Сортувати за алфавітом"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "A" ]
+run  = "sort alphabetical --reverse=yes"
+desc = "Сортувати за алфавітом (навпаки)"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "n" ]
+run  = "sort natural --reverse=no"
+desc = "Сортувати природним порядком"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "N" ]
+run  = "sort natural --reverse=yes"
+desc = "Сортувати природним порядком (навпаки)"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "s" ]
+run  = [ "sort size --reverse=no", "linemode size" ]
+desc = "Сортувати за розміром"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "S" ]
+run  = [ "sort size --reverse=yes", "linemode size" ]
+desc = "Сортувати за розміром (навпаки)"
+
+[[mgr.prepend_keymap]]
+on   = [ ",", "r" ]
+run  = "sort random --reverse=no"
+desc = "Сортувати випадково"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "h" ]
+run  = "cd ~"
+desc = "Перейти в домашню папку"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "c" ]
+run  = "cd ~/.config"
+desc = "Перейти в ~/.config"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "d" ]
+run  = "cd ~/Downloads"
+desc = "Перейти в ~/Downloads"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "t" ]
+run  = "plugin trash"
+desc = "Перейти в смітник"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "<Space>" ]
+run  = "cd --interactive"
+desc = "Перейти інтерактивно за шляхом"
+
+[[mgr.prepend_keymap]]
+on   = [ "g", "f" ]
+run  = "follow"
+desc = "Перейти за симлінком під курсором"
+
+[[mgr.prepend_keymap]]
+on   = [ "t", "t" ]
+run  = "tab_create --current"
+desc = "Нова вкладка в поточній папці"
+
+[[mgr.prepend_keymap]]
+on   = [ "t", "r" ]
+run  = "tab_rename --interactive"
+desc = "Перейменувати поточну вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "1"
+run  = "tab_switch 0"
+desc = "Перейти на першу вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "2"
+run  = "tab_switch 1"
+desc = "Перейти на другу вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "3"
+run  = "tab_switch 2"
+desc = "Перейти на третю вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "4"
+run  = "tab_switch 3"
+desc = "Перейти на четверту вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "5"
+run  = "tab_switch 4"
+desc = "Перейти на п'яту вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "6"
+run  = "tab_switch 5"
+desc = "Перейти на шосту вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "7"
+run  = "tab_switch 6"
+desc = "Перейти на сьому вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "8"
+run  = "tab_switch 7"
+desc = "Перейти на восьму вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "9"
+run  = "tab_switch 8"
+desc = "Перейти на дев'яту вкладку"
+
+[[mgr.prepend_keymap]]
+on   = "["
+run  = "tab_switch -1 --relative"
+desc = "Попередня вкладка"
+
+[[mgr.prepend_keymap]]
+on   = "]"
+run  = "tab_switch 1 --relative"
+desc = "Наступна вкладка"
+
+[[mgr.prepend_keymap]]
+on   = "{"
+run  = "tab_swap -1"
+desc = "Поміняти вкладку з попередньою"
+
+[[mgr.prepend_keymap]]
+on   = "}"
+run  = "tab_swap 1"
+desc = "Поміняти вкладку з наступною"
+
+[[mgr.prepend_keymap]]
+on   = "w"
+run  = "tasks:show"
+desc = "Показати менеджер задач"
+
+[[mgr.prepend_keymap]]
+on   = "~"
+run  = "help"
+desc = "Відкрити довідку"
+
+[[mgr.prepend_keymap]]
+on   = "<F1>"
+run  = "help"
+desc = "Відкрити довідку"
