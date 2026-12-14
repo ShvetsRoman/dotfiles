@@ -1,0 +1,1635 @@
+#!/usr/bin/env bash
+
+# ============================================================
+# Автоматичне встановлення програм для Arch Linux
+# ============================================================
+
+VERSION="1.4.2"
+
+# Потрібні асоціативні масиви, [[ -v ]] та ${var,,} — мінімум Bash 4.2.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 2))); then
+    printf 'Потрібен Bash 4.2 або новіший (знайдено %s).\n' "$BASH_VERSION" >&2
+    exit 1
+fi
+
+# ============================================================
+# ВИЗНАЧЕННЯ КАТАЛОГУ СКРИПТА
+# ============================================================
+
+# readlink -f розв'язує symlink, щоб $SCRIPT_DIR завжди вказував
+# на реальний каталог скрипта, а не на місце посилання.
+SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null)" || SCRIPT_PATH="${BASH_SOURCE[0]}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)" || exit 1
+SCRIPT_NAME="$(basename -- "$SCRIPT_PATH")"
+
+# ============================================================
+# КОЛЬОРИ ТА ПОВІДОМЛЕННЯ
+# ============================================================
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    # ANSI-C quoting ($'...') дає справжній ESC-байт, тому кольори
+    # працюють і через printf '%s', і у форматному рядку.
+    COLOR_RESET=$'\033[0m'
+    COLOR_RED=$'\033[0;31m'
+    COLOR_GREEN=$'\033[0;32m'
+    COLOR_YELLOW=$'\033[0;33m'
+    COLOR_BLUE=$'\033[0;34m'
+    COLOR_CYAN=$'\033[0;36m'
+else
+    COLOR_RESET=''
+    COLOR_RED=''
+    COLOR_GREEN=''
+    COLOR_YELLOW=''
+    COLOR_BLUE=''
+    COLOR_CYAN=''
+fi
+
+# Інформаційне повідомлення (не показується в --quiet).
+info() {
+    [[ "$QUIET" == true ]] || printf "${COLOR_BLUE}[INFO]${COLOR_RESET} %s\n" "$*"
+}
+# Повідомлення про успішну дію.
+success() {
+    [[ "$QUIET" == true ]] || printf "${COLOR_GREEN}[OK]${COLOR_RESET} %s\n" "$*"
+}
+# Попередження; приховується в --quiet.
+warning() {
+    [[ "$QUIET" == true ]] || printf "${COLOR_YELLOW}[УВАГА]${COLOR_RESET} %s\n" "$*"
+}
+# Помилка; виводиться завжди, навіть у --quiet.
+error() {
+    printf "${COLOR_RED}[ПОМИЛКА]${COLOR_RESET} %s\n" "$*" >&2
+}
+# Заголовок секції виводу.
+header() {
+    [[ "$QUIET" == true ]] || printf "\n${COLOR_CYAN}═══ %s ═══${COLOR_RESET}\n" "$*"
+}
+
+# ============================================================
+# НАЛАШТУВАННЯ
+# ============================================================
+
+# Прапорці командного рядка.
+DRY_RUN=false         # true — показати дії без змін системи
+FORCE_HOOKS=false     # true — хуки і для вже встановлених пакетів
+QUIET=false           # true — лише повідомлення про помилки
+VERBOSE=false         # true — детальний вивід: пакети й команди
+REQUESTED_CATEGORY="" # категорія з аргументів (порожньо — не вказана)
+START_TIME=""         # час старту для підсумкової тривалості
+
+# Лічильники підсумку.
+TOTAL_INSTALLED=0   # встановлено або заплановано (dry-run)
+TOTAL_SKIPPED=0     # уже встановлені пакети
+TOTAL_FAILED=0      # не вдалося встановити
+TOTAL_HOOKS=0       # успішно виконані хуки
+TOTAL_HOOK_FAILED=0 # хуки, що завершилися помилкою
+
+# Стан прогресу.
+PROGRESS_INDEX=0 # номер поточної дії
+PROGRESS_TOTAL=0 # усього дій до встановлення
+PROGRESS_WIDTH=1 # ширина поля номера у рядку прогресу
+
+# Нагадування для підсумкової підказки.
+NEED_RELOGIN=false        # потрібен перелогін (група docker)
+NEED_CHSH=false           # shell не змінено — підказати chsh
+NEED_SNAPPER_CONFIG=false # немає конфігурацій Snapper
+
+# Списки для підсумку та прибирання.
+declare -a FAILED_PACKAGES=()  # пакети, які не встановилися
+declare -a FAILED_HOOKS=()     # хуки, які завершилися помилкою
+declare -a TEMP_DIRS=()        # тимчасові каталоги для cleanup_temp_dirs
+declare -a CATEGORY_SKIPPED=() # пропущені пакети поточної категорії
+
+# Шлях до dotm. Порожнє значення — автопошук (див. locate_dotm).
+DOTM="${DOTM:-}"
+
+# Стан встановлення paru, щоб не повторювати спробу для кожного AUR-пакета.
+PARU_ATTEMPTED=false    # спробу встановлення paru вже зроблено
+PARU_NOTICE_SHOWN=false # підказку про paru вже показано (dry-run)
+
+# Хуки, зібрані під час встановлення; виконуються після всіх пакетів.
+declare -A PENDING_HOOKS=()      # множина назв для дедуплікації
+declare -a PENDING_HOOK_ORDER=() # порядок першого додавання
+
+# Кеш результатів pacman -Qq, щоб не питати повторно той самий пакет.
+declare -A INSTALLED_STATUS=()
+
+# Каталог пакетів після parse_catalog.
+declare -a CATEGORY_ORDER=()  # порядок секцій
+declare -A CATEGORY_PACMAN=() # секція → пакети pacman
+declare -A CATEGORY_AUR=()    # секція → пакети AUR
+declare -A PACKAGE_HOOKS=()   # "секція|пакет" → функція хука
+declare -A SEEN_KEYS=()       # "секція|ключ" → ознака повтору
+declare -A SEEN_PACKAGES=()   # пакет → "секція|пакет" для перевірки дублів
+
+# Прибираємо тимчасові каталоги навіть при перериванні.
+cleanup_temp_dirs() {
+    local dir
+
+    for dir in "${TEMP_DIRS[@]}"; do
+        [[ -n "$dir" ]] && rm -rf -- "$dir"
+    done
+}
+
+trap cleanup_temp_dirs EXIT
+
+# ============================================================
+# ВИВІД І ЧАС
+# ============================================================
+
+# Рядок підсумкової статистики.
+summary_line() {
+    printf '%s\n' "$*"
+}
+
+# Мілісекунди з монотонним округленням (GNU date на Arch).
+now_ms() {
+    if [[ -n "${EPOCHREALTIME:-}" ]]; then
+        local stamp="${EPOCHREALTIME//[.,]/}"
+
+        printf '%s\n' "$((stamp / 1000))"
+    else
+        date +%s%3N
+    fi
+}
+
+# Форматує тривалість у мілісекундах для рядка прогресу.
+format_duration() {
+    local ms="$1"
+
+    if [[ "$ms" -lt 1000 ]]; then
+        printf '%d мс' "$ms"
+    else
+        printf '%d.%d с' "$((ms / 1000))" "$(((ms % 1000) / 100))"
+    fi
+}
+
+# Форматує загальний час у секундах або хвилинах для підсумку.
+format_elapsed() {
+    local seconds="$1"
+
+    if [[ "$seconds" -lt 60 ]]; then
+        printf '%d с' "$seconds"
+    else
+        printf '%d хв %d с' "$((seconds / 60))" "$((seconds % 60))"
+    fi
+}
+
+# Рядок прогресу: [i/n] пакет — статус (необов'язково тривалість).
+progress_line() {
+    local package="$1"
+    local status="$2"
+    local elapsed="${3:-}"
+    local color="${4:-$COLOR_RESET}"
+    local line
+
+    line="$(printf '[%*d/%d] %s — %s' "$PROGRESS_WIDTH" "$PROGRESS_INDEX" "$PROGRESS_TOTAL" "$package" "$status")"
+
+    [[ "$QUIET" == true ]] && return 0
+
+    printf '%s%s%s' "$color" "$line" "$COLOR_RESET"
+
+    if [[ -n "$elapsed" ]]; then
+        printf ' (%s)' "$elapsed"
+    fi
+
+    printf '\n'
+}
+
+# ============================================================
+# КАТАЛОГ ПАКЕТІВ
+#
+# Формат:
+#
+# [Category]
+# pacman = package1 package2
+# aur = package3 package4
+#
+# hook.package1 = hook_function
+# hook.package2 = hook_function
+#
+# Хук необов'язковий.
+# Порожнє значення дозволене:
+# hook.package3 =
+#
+# Категорії визначаються автоматично із секцій.
+# ============================================================
+
+IFS= read -r -d '' PACKAGE_CONFIG <<'PACKAGE_LIST' || true
+[System]
+pacman = fastfetch htop btop tree jq
+aur =
+
+[Archives]
+pacman = tar zip unzip unrar 7zip unace
+aur =
+
+[Terminal]
+pacman = zsh zsh-completions zsh-syntax-highlighting zsh-autosuggestions starship kitty bat eza fd ripgrep fzf
+aur =
+hook.zsh = hook_zsh
+hook.starship = hook_starship
+hook.kitty = hook_kitty
+hook.bat = hook_bat
+hook.eza = hook_eza
+hook.fzf = hook_fzf
+
+[File Managers]
+pacman = mc yazi
+aur =
+hook.mc = hook_mc
+hook.yazi = hook_yazi
+
+[Development]
+pacman = base-devel git gcc make cmake python python-pip nodejs npm prettier shellcheck neovim wl-clipboard opencode
+aur =
+hook.git = hook_git
+hook.neovim = hook_nvim
+
+[Internet]
+pacman = curl wget transmission-qt
+aur = google-chrome
+
+[Network]
+pacman = bind nmap whois openssh ethtool
+aur =
+
+[Office]
+pacman = libreoffice-still libreoffice-still-uk
+aur =
+
+[KDE]
+pacman = ark kaccounts-integration kaccounts-providers kdeconnect kdenetwork-filesharing kwalletmanager dolphin-plugins kompare kimageformats qt5-imageformats kdesdk-thumbnailers ffmpegthumbs taglib audiocd-kio kio-gdrive kvantum kcalc gwenview okular
+aur =
+hook.kvantum = hook_kvantum
+
+[Graphics]
+pacman = imagemagick gimp inkscape
+aur =
+
+[Multimedia]
+pacman = ffmpeg vlc ffmpegthumbnailer vlc-plugins-all
+aur = deadbeef
+
+[Backup]
+pacman = snapper snap-pac grub-btrfs
+aur =
+hook.snapper = hook_snapper
+hook.grub-btrfs = hook_grub_btrfs
+
+[Docker]
+pacman = docker docker-compose
+aur =
+hook.docker = hook_docker
+
+PACKAGE_LIST
+
+# ============================================================
+# ХУКИ
+# ============================================================
+
+# Підключає конфіг zsh і робить zsh типовим shell для користувача та root.
+hook_zsh() {
+    run_external_hook dotm link zsh -d --no-backup || return 1
+
+    local zsh
+    local user_name
+    local login_shell
+    local failed=false
+    local -a users=()
+
+    if ! zsh="$(command -v zsh)"; then
+        error "zsh не знайдено після встановлення."
+        return 1
+    fi
+
+    zsh="$(readlink -f -- "$zsh")"
+
+    # root також отримує zsh типовим shell.
+    users=("${USER:-$(id -un)}" root)
+
+    for user_name in "${users[@]}"; do
+        login_shell="$(getent passwd "$user_name" | cut -d: -f7)"
+
+        if [[ -z "$login_shell" ]]; then
+            warning "Користувача $user_name не знайдено — пропущено."
+            failed=true
+            continue
+        fi
+
+        # Хук ідемпотентний: /bin — symlink на /usr/bin, тому
+        # порівнюємо реальні шляхи, а не рядки.
+        if [[ "$(readlink -f -- "$login_shell" 2>/dev/null)" == "$zsh" ]]; then
+            info "Типовий shell для $user_name уже zsh."
+            continue
+        fi
+
+        if ! grep -Fxq -- "$zsh" /etc/shells; then
+            if ! printf '%s\n' "$zsh" | sudo tee -a /etc/shells >/dev/null; then
+                error "Не вдалося додати $zsh до /etc/shells."
+                NEED_CHSH=true
+                failed=true
+                continue
+            fi
+        fi
+
+        if ! sudo chsh -s "$zsh" "$user_name"; then
+            error "Не вдалося змінити shell для $user_name."
+            NEED_CHSH=true
+            failed=true
+            continue
+        fi
+
+        success "Типовий shell для $user_name змінено на zsh."
+    done
+
+    [[ "$failed" == false ]]
+}
+
+# Підключає конфігурацію starship.
+hook_starship() {
+    run_external_hook dotm link starship -d --no-backup
+}
+
+# Підключає конфігурацію kitty.
+hook_kitty() {
+    run_external_hook dotm link kitty -d --no-backup
+}
+
+# Підключає конфігурацію bat.
+hook_bat() {
+    run_external_hook dotm link bat -d --no-backup
+}
+
+# Підключає конфігурацію eza.
+hook_eza() {
+    run_external_hook dotm link eza -d --no-backup
+}
+
+# Підключає конфігурацію fzf.
+hook_fzf() {
+    run_external_hook dotm link fzf -d --no-backup
+}
+
+# Підключає конфігурацію mc.
+hook_mc() {
+    run_external_hook dotm link mc -d --no-backup
+}
+
+# Підключає конфігурацію yazi.
+hook_yazi() {
+    run_external_hook dotm link yazi -d --no-backup
+}
+
+# Перевіряє глобальні user.name і user.email та запитує відсутні.
+hook_git() {
+    local name
+    local email
+
+    info "Перевірка Git..."
+
+    name="$(git config --global user.name || true)"
+    email="$(git config --global user.email || true)"
+
+    if [[ -z "$name" ]]; then
+        if [[ -t 0 ]]; then
+            read -r -p "Ім'я для Git: " name
+        else
+            warning "Немає термінала для введення Git user.name — пропущено."
+        fi
+
+        if [[ -n "$name" ]]; then
+            git config --global user.name "$name" || return 1
+        fi
+    else
+        info "Git user.name вже налаштовано."
+    fi
+
+    if [[ -z "$email" ]]; then
+        if [[ -t 0 ]]; then
+            read -r -p "Email для Git: " email
+        else
+            warning "Немає термінала для введення Git user.email — пропущено."
+        fi
+
+        if [[ -n "$email" ]]; then
+            git config --global user.email "$email" || return 1
+        fi
+    else
+        info "Git user.email вже налаштовано."
+    fi
+
+    success "Перевірку Git завершено."
+}
+
+# Підключає конфігурацію Neovim.
+hook_nvim() {
+    run_external_hook dotm link nvim -d --no-backup
+}
+
+# Підключає конфігурацію Kvantum.
+hook_kvantum() {
+    run_external_hook dotm link kvantum -d --no-backup
+}
+
+# Створює групу docker, додає користувача й запускає docker.service.
+hook_docker() {
+    local user_name="${USER:-$(id -un)}"
+
+    info "Налаштування Docker..."
+
+    if ! getent group docker >/dev/null 2>&1; then
+        if ! sudo groupadd docker; then
+            error "Не вдалося створити групу docker."
+            return 1
+        fi
+    fi
+
+    if ! id -nG "$user_name" | tr ' ' '\n' | grep -qx docker; then
+        if ! sudo usermod -aG docker "$user_name"; then
+            error "Не вдалося додати користувача до групи docker."
+            return 1
+        fi
+
+        success "Користувача додано до групи docker."
+        NEED_RELOGIN=true
+        warning "Для застосування групи потрібно перелогінитися."
+    else
+        info "Користувач уже входить до групи docker."
+    fi
+
+    if ! sudo systemctl enable --now docker.service; then
+        error "Не вдалося запустити Docker."
+        return 1
+    fi
+
+    success "Docker service увімкнено та запущено."
+    warning "Група docker надає привілеї, еквівалентні root."
+}
+
+# Перевіряє наявність конфігурацій Snapper, не створюючи їх.
+hook_snapper() {
+    local -a configs=()
+
+    info "Перевірка конфігурацій Snapper..."
+
+    if [[ -d /etc/snapper/configs ]]; then
+        mapfile -t configs < <(
+            find /etc/snapper/configs -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | sort
+        )
+    fi
+
+    if [[ "${#configs[@]}" -eq 0 ]]; then
+        NEED_SNAPPER_CONFIG=true
+        warning "Конфігурацій Snapper не знайдено."
+        warning "Створіть вручну, наприклад: sudo snapper -c root create-config /"
+        warning "Автоматично не створюю: це змінює схему snapshot'ів."
+        return 0
+    fi
+
+    success "Конфігурації Snapper: ${configs[*]}"
+}
+
+# Вмикає grub-btrfsd.service, якщо корінь на Btrfs.
+hook_grub_btrfs() {
+    local root_fs
+
+    root_fs="$(findmnt -n -o FSTYPE / 2>/dev/null || true)"
+
+    if [[ "$root_fs" != "btrfs" ]]; then
+        warning "Корінь не Btrfs (${root_fs:-невідомо}) — grub-btrfsd не вмикаю."
+        return 0
+    fi
+
+    if ! sudo systemctl enable --now grub-btrfsd.service; then
+        error "Не вдалося увімкнути grub-btrfsd.service."
+        return 1
+    fi
+
+    success "grub-btrfsd.service увімкнено."
+}
+
+# ============================================================
+# ЗОВНІШНІ СКРИПТИ
+#
+# Підтримуються:
+#   /absolute/path/script.sh
+#   relative/path/script.sh
+#   ~/path/script.sh
+#
+# Відносні шляхи рахуються від SCRIPT_DIR.
+# ============================================================
+
+# Шукає dotm: $DOTM → $SCRIPT_DIR/dotm → корінь git-репозиторію → PATH.
+locate_dotm() {
+    local candidate
+
+    if [[ -n "$DOTM" ]]; then
+        printf '%s\n' "$DOTM"
+        return 0
+    fi
+
+    if [[ -f "$SCRIPT_DIR/dotm" ]]; then
+        printf '%s\n' "$SCRIPT_DIR/dotm"
+        return 0
+    fi
+
+    candidate="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)" || candidate=""
+
+    if [[ -n "$candidate" && -f "$candidate/dotm" ]]; then
+        printf '%s\n' "$candidate/dotm"
+        return 0
+    fi
+
+    if command -v dotm >/dev/null 2>&1; then
+        command -v dotm
+        return 0
+    fi
+
+    return 1
+}
+
+# Запускає зовнішній bash-скрипт (dotm) з переданими аргументами.
+run_external_hook() {
+    local script="$1"
+    local resolved=""
+    shift
+
+    if [[ -z "$script" ]]; then
+        error "Не вказано шлях до зовнішнього скрипта."
+        return 1
+    fi
+
+    # shellcheck disable=SC2088  # навмисна перевірка префікса "~/", а не розгортання tilde
+    if [[ "$script" == "~/"* ]]; then
+        script="$HOME/${script:2}"
+    elif [[ "$script" != /* ]]; then
+        script="$SCRIPT_DIR/$script"
+    fi
+
+    # Якщо поруч зі скриптом dotm немає — шукаємо в DOTM, корені
+    # git-репозиторію або PATH.
+    if [[ ! -f "$script" && "$(basename -- "$script")" == "dotm" ]]; then
+        if resolved="$(locate_dotm)"; then
+            script="$resolved"
+        fi
+    fi
+
+    if [[ ! -f "$script" ]]; then
+        error "Скрипт не знайдено: $script"
+
+        if [[ "$(basename -- "$script")" == "dotm" ]]; then
+            info "Вкажіть шлях: DOTM=/шлях/до/dotm $SCRIPT_NAME <категорія>"
+        fi
+
+        return 1
+    fi
+
+    if [[ ! -r "$script" ]]; then
+        error "Немає доступу до скрипта: $script"
+        return 1
+    fi
+
+    info "Запуск зовнішнього скрипта: $script"
+
+    bash "$script" "$@"
+}
+
+# ============================================================
+# РОБОТА З РЯДКАМИ
+# ============================================================
+
+# Обрізає пробіли, табуляцію та CR/LF з обох боків рядка.
+trim() {
+    local value="$1"
+
+    value="${value#"${value%%[!$' \t\r\n']*}"}"
+    value="${value%"${value##*[!$' \t\r\n']}"}"
+
+    printf '%s' "$value"
+}
+
+# ============================================================
+# ПЕРЕВІРКА НАЗВ ПАКЕТІВ
+# ============================================================
+
+# Перевіряє припустиме ім'я пакета (без провідного '-').
+valid_package_name() {
+    # Перший символ не може бути '-', інакше pacman/paru сприймуть
+    # ім'я як прапорець командного рядка.
+    [[ "$1" =~ ^[a-zA-Z0-9@._+][a-zA-Z0-9@._+-]*$ ]]
+}
+
+# ============================================================
+# ПАРСЕР INI-КАТАЛОГУ
+# ============================================================
+
+# Розбирає INI-каталог і перевіряє секції, пакети та хуки.
+# Повертає 1, якщо каталог містить помилки.
+parse_catalog() {
+    local line
+    local section=""
+    local key
+    local value
+    local package
+    local hook
+    local package_key
+    local config_key
+    local source
+    local package_list
+    local line_number=0
+    local valid=true
+
+    local -a packages=()
+
+    CATEGORY_ORDER=()
+    CATEGORY_PACMAN=()
+    CATEGORY_AUR=()
+    PACKAGE_HOOKS=()
+    SEEN_KEYS=()
+    SEEN_PACKAGES=()
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        ((line_number += 1))
+
+        line="$(trim "$line")"
+
+        [[ -z "$line" ]] && continue
+        [[ "$line" == \#* ]] && continue
+        [[ "$line" == \;* ]] && continue
+
+        # ----------------------------------------------------
+        # Секція
+        # ----------------------------------------------------
+
+        if [[ "$line" =~ ^\[([^]]+)\]$ ]]; then
+            section="$(trim "${BASH_REMATCH[1]}")"
+
+            if [[ -z "$section" ]]; then
+                error "Порожня назва секції, рядок $line_number."
+                valid=false
+                continue
+            fi
+
+            if [[ "${section,,}" == "all" ]]; then
+                error "Назва секції 'all' зарезервована."
+                valid=false
+                continue
+            fi
+
+            if [[ ! "$section" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_-]*([[:space:]][a-zA-Z0-9_-]+)*$ ]]; then
+                error "Некоректна назва категорії: $section."
+                valid=false
+                continue
+            fi
+
+            if [[ -v "CATEGORY_PACMAN[$section]" ]]; then
+                error "Повторна секція: $section."
+                valid=false
+                continue
+            fi
+
+            CATEGORY_ORDER+=("$section")
+            CATEGORY_PACMAN["$section"]=""
+            CATEGORY_AUR["$section"]=""
+
+            continue
+        fi
+
+        if [[ -z "$section" ]]; then
+            error "Параметр поза секцією, рядок $line_number."
+            valid=false
+            continue
+        fi
+
+        # ----------------------------------------------------
+        # Параметр key = value
+        # ----------------------------------------------------
+
+        if [[ ! "$line" =~ ^([^=]+)=(.*)$ ]]; then
+            error "Некоректний рядок $line_number: $line."
+            valid=false
+            continue
+        fi
+
+        key="$(trim "${BASH_REMATCH[1]}")"
+        value="$(trim "${BASH_REMATCH[2]}")"
+
+        if [[ -z "$key" ]]; then
+            error "Порожній ключ, рядок $line_number."
+            valid=false
+            continue
+        fi
+
+        config_key="$section|$key"
+
+        if [[ -v "SEEN_KEYS[$config_key]" ]]; then
+            error "Повторний параметр '$key' у секції '$section'."
+            valid=false
+            continue
+        fi
+
+        SEEN_KEYS["$config_key"]=1
+
+        case "$key" in
+            pacman)
+                CATEGORY_PACMAN["$section"]="$value"
+                ;;
+
+            aur)
+                CATEGORY_AUR["$section"]="$value"
+                ;;
+
+            hook.*)
+                package="${key#hook.}"
+
+                if [[ -z "$package" ]]; then
+                    error "Не вказано пакет для хука, рядок $line_number."
+                    valid=false
+                    continue
+                fi
+
+                if ! valid_package_name "$package"; then
+                    error "Некоректна назва пакета в параметрі '$key'."
+                    valid=false
+                    continue
+                fi
+
+                if [[ -n "$value" ]]; then
+                    if [[ ! "$value" =~ ^hook_[a-zA-Z0-9_]+$ ]]; then
+                        error "Некоректна назва функції хука: $value."
+                        valid=false
+                        continue
+                    fi
+
+                    if ! declare -F "$value" >/dev/null; then
+                        error "Функцію хука '$value' не знайдено."
+                        valid=false
+                        continue
+                    fi
+                fi
+
+                PACKAGE_HOOKS["$section|$package"]="$value"
+                ;;
+
+            *)
+                error "Невідомий параметр '$key' у секції '$section'."
+                valid=false
+                ;;
+        esac
+
+    done <<<"$PACKAGE_CONFIG"
+
+    # ========================================================
+    # ПЕРЕВІРКА КАТЕГОРІЙ ТА ПАКЕТІВ
+    # ========================================================
+
+    local category
+
+    for category in "${CATEGORY_ORDER[@]}"; do
+
+        # Обов'язкові параметри
+        for source in pacman aur; do
+            if [[ ! -v "SEEN_KEYS[$category|$source]" ]]; then
+                error "У секції '$category' відсутній параметр '$source'."
+                valid=false
+            fi
+        done
+
+        # Перевірка пакетів у кожному джерелі
+        for source in pacman aur; do
+            package_list=""
+
+            if [[ "$source" == "pacman" ]]; then
+                package_list="${CATEGORY_PACMAN[$category]}"
+            else
+                package_list="${CATEGORY_AUR[$category]}"
+            fi
+
+            packages=()
+            read -r -a packages <<<"$package_list"
+
+            for package in "${packages[@]}"; do
+                if ! valid_package_name "$package"; then
+                    error "Некоректна назва пакета '$package' у '$category'."
+                    valid=false
+                    continue
+                fi
+
+                package_key="$category|$package"
+
+                # Заборона повторного оголошення пакета
+                # в одній або різних категоріях.
+                if [[ -v "SEEN_PACKAGES[$package]" ]]; then
+                    error "Пакет '$package' оголошено повторно."
+                    valid=false
+                    continue
+                fi
+
+                SEEN_PACKAGES["$package"]="$package_key"
+            done
+        done
+
+        # Перевірка, що hook.* посилається на пакет
+        # відповідної категорії.
+        for config_key in "${!PACKAGE_HOOKS[@]}"; do
+            [[ "$config_key" == "$category|"* ]] || continue
+
+            package="${config_key#"$category|"}"
+
+            if [[ " ${CATEGORY_PACMAN[$category]} ${CATEGORY_AUR[$category]} " != *" $package "* ]]; then
+                error "Хук для '$package' оголошений, але пакет відсутній у '$category'."
+                valid=false
+            fi
+        done
+    done
+
+    # Перевірка, що пакет не вказаний одночасно
+    # у pacman та AUR однієї категорії.
+    for category in "${CATEGORY_ORDER[@]}"; do
+        local -a pacman_packages=()
+        local -a aur_packages=()
+
+        read -r -a pacman_packages <<<"${CATEGORY_PACMAN[$category]}"
+        read -r -a aur_packages <<<"${CATEGORY_AUR[$category]}"
+
+        for package in "${pacman_packages[@]}"; do
+            for hook in "${aur_packages[@]}"; do
+                if [[ "$package" == "$hook" ]]; then
+                    error "Пакет '$package' одночасно вказаний у pacman та aur."
+                    valid=false
+                fi
+            done
+        done
+    done
+
+    if [[ "${#CATEGORY_ORDER[@]}" -eq 0 ]]; then
+        error "Каталог не містить жодної категорії."
+        valid=false
+    fi
+
+    [[ "$valid" == true ]]
+}
+
+# ============================================================
+# ДОПОМІЖНІ ФУНКЦІЇ
+# ============================================================
+
+# Виводить назви категорій у порядку оголошення.
+get_categories() {
+    printf '%s\n' "${CATEGORY_ORDER[@]}"
+}
+
+# Нормалізує назву категорії: нижній регістр, пробіли → '-'.
+category_slug() {
+    local category="${1,,}"
+    category="${category// /-}"
+
+    printf '%s\n' "$category"
+}
+
+# Знаходить справжню назву категорії за нормалізованим введенням.
+detect_category() {
+    local requested
+    local category
+
+    requested="$(category_slug "$(trim "$1")")"
+
+    for category in "${CATEGORY_ORDER[@]}"; do
+        if [[ "$(category_slug "$category")" == "$requested" ]]; then
+            printf '%s\n' "$category"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+# Перевіряє встановлення пакета, кешуючи результат pacman -Qq.
+is_installed() {
+    local package="$1"
+
+    if [[ -v "INSTALLED_STATUS[$package]" ]]; then
+        [[ "${INSTALLED_STATUS[$package]}" == "1" ]]
+        return
+    fi
+
+    # pacman -Qq враховує Provides, тому перевіряємо саме пакетом.
+    if pacman -Qq -- "$package" &>/dev/null; then
+        INSTALLED_STATUS["$package"]=1
+        return 0
+    fi
+
+    INSTALLED_STATUS["$package"]=0
+    return 1
+}
+
+# ============================================================
+# ПЕРЕВІРКА СИСТЕМИ
+# ============================================================
+
+# Перевіряє Arch Linux, pacman, відсутність root і доступність sudo.
+check_system() {
+    if [[ ! -f /etc/arch-release ]]; then
+        error "Цей скрипт призначений для Arch Linux."
+        return 1
+    fi
+
+    if ! command -v pacman &>/dev/null; then
+        error "Не знайдено pacman."
+        return 1
+    fi
+
+    if [[ "$EUID" -eq 0 ]]; then
+        error "Не запускайте скрипт від root."
+        info "Запустіть його від звичайного користувача."
+        return 1
+    fi
+
+    # Встановлення окремих пакетів на застарілій системі може
+    # призвести до часткового оновлення (partial upgrade).
+    local upgradable
+
+    upgradable="$(pacman -Qu 2>/dev/null | wc -l)"
+
+    if [[ "${upgradable:-0}" -gt 0 ]]; then
+        warning "Є $upgradable оновлюваних пакетів."
+        warning "Рекомендовано спочатку виконати: sudo pacman -Syu"
+    fi
+
+    if [[ "$DRY_RUN" == true ]]; then
+        return 0
+    fi
+
+    if ! command -v sudo &>/dev/null; then
+        error "Не знайдено sudo."
+        return 1
+    fi
+
+    if ! sudo -v; then
+        error "Не вдалося отримати права sudo."
+        return 1
+    fi
+
+    return 0
+}
+
+# ============================================================
+# ВСТАНОВЛЕННЯ PARU
+# ============================================================
+
+# Збирає paru з AUR через makepkg; повторну спробу не робить.
+install_paru() {
+    if command -v paru &>/dev/null; then
+        return 0
+    fi
+
+    if [[ "$PARU_ATTEMPTED" == true ]]; then
+        warning "paru недоступний — AUR-пакети пропускаються."
+        return 1
+    fi
+
+    PARU_ATTEMPTED=true
+
+    header "Встановлення paru"
+
+    if [[ "$DRY_RUN" == true ]]; then
+        info "[DRY-RUN] Для встановлення AUR-пакетів потрібен paru."
+        return 0
+    fi
+
+    if ! command -v git &>/dev/null ||
+        ! command -v makepkg &>/dev/null; then
+
+        info "Встановлення git та base-devel..."
+
+        if ! sudo pacman -S --needed --noconfirm git base-devel; then
+            error "Не вдалося встановити залежності для paru."
+            return 1
+        fi
+    fi
+
+    local temp_dir
+
+    temp_dir="$(mktemp -d)" || {
+        error "Не вдалося створити тимчасовий каталог."
+        return 1
+    }
+
+    # Каталог прибирається при виході навіть після Ctrl-C.
+    TEMP_DIRS+=("$temp_dir")
+
+    if ! git clone https://aur.archlinux.org/paru.git "$temp_dir/paru"; then
+        error "Не вдалося завантажити paru."
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    if ! (
+        cd "$temp_dir/paru" &&
+            makepkg -si --noconfirm
+    ); then
+        error "Не вдалося встановити paru."
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    rm -rf -- "$temp_dir"
+
+    if ! command -v paru &>/dev/null; then
+        error "paru не знайдено після встановлення."
+        return 1
+    fi
+
+    success "paru успішно встановлено."
+    return 0
+}
+
+# ============================================================
+# ВСТАНОВЛЕННЯ ПАКЕТІВ
+# ============================================================
+
+# Встановлює пакет із репозиторію pacman (у dry-run нічого не робить).
+install_pacman() {
+    local package="$1"
+
+    if [[ "$DRY_RUN" == true ]]; then
+        return 0
+    fi
+
+    if [[ "$VERBOSE" == true ]]; then
+        info "Команда: sudo pacman -S --needed --noconfirm -- $package"
+    fi
+
+    sudo pacman -S --needed --noconfirm -- "$package"
+}
+
+# Встановлює AUR-пакет через paru, за потреби спершу ставить paru.
+install_aur() {
+    local package="$1"
+
+    if [[ "$DRY_RUN" == true ]]; then
+        if ! command -v paru &>/dev/null && [[ "$PARU_NOTICE_SHOWN" == false ]]; then
+            info "[DRY-RUN] Для встановлення AUR-пакетів потрібно буде встановити paru."
+            PARU_NOTICE_SHOWN=true
+        fi
+
+        return 0
+    fi
+
+    if ! install_paru; then
+        return 1
+    fi
+
+    if [[ "$VERBOSE" == true ]]; then
+        info "Команда: paru -S --needed --noconfirm -- $package"
+    fi
+
+    paru -S --needed --noconfirm -- "$package"
+}
+
+# ============================================================
+# ВИКОНАННЯ ХУКІВ
+# ============================================================
+
+# Перевіряє назву та викликає функцію хука.
+run_hook() {
+    local hook="$1"
+
+    if [[ ! "$hook" =~ ^hook_[a-zA-Z0-9_]+$ ]]; then
+        error "Некоректна назва хука: $hook"
+        return 1
+    fi
+
+    if ! declare -F "$hook" >/dev/null; then
+        error "Функцію хука не знайдено: $hook"
+        return 1
+    fi
+
+    "$hook"
+}
+
+# Додає хук у чергу виконання без дублів.
+queue_hook() {
+    local hook="$1"
+
+    [[ -z "$hook" ]] && return 0
+
+    if [[ -v "PENDING_HOOKS[$hook]" ]]; then
+        return 0
+    fi
+
+    PENDING_HOOKS["$hook"]=1
+    PENDING_HOOK_ORDER+=("$hook")
+}
+
+# Виконує зібрані хуки після встановлення пакетів.
+run_hooks() {
+    local hook
+
+    if [[ "${#PENDING_HOOK_ORDER[@]}" -eq 0 ]]; then
+        return 0
+    fi
+
+    header "Виконання хуків"
+
+    for hook in "${PENDING_HOOK_ORDER[@]}"; do
+        if [[ "$DRY_RUN" == true ]]; then
+            info "[DRY-RUN] Буде виконано хук: $hook"
+            continue
+        fi
+
+        info "Виконання хука: $hook"
+
+        if run_hook "$hook"; then
+            success "Хук виконано: $hook"
+            ((TOTAL_HOOKS += 1))
+        else
+            error "Помилка виконання хука: $hook"
+            FAILED_HOOKS+=("$hook")
+            ((TOTAL_HOOK_FAILED += 1))
+        fi
+    done
+}
+
+# ============================================================
+# ОБРОБКА ПАКЕТА
+# ============================================================
+
+# Встановлює один пакет, оновлює статистику й ставить хук у чергу.
+install_package() {
+    local category="$1"
+    local package="$2"
+    local source="$3"
+
+    local package_key="$category|$package"
+    local hook="${PACKAGE_HOOKS[$package_key]-}"
+    local started elapsed
+
+    ((PROGRESS_INDEX += 1))
+
+    if is_installed "$package"; then
+        ((TOTAL_SKIPPED += 1))
+        CATEGORY_SKIPPED+=("$package")
+
+        # З --hooks конфігурація застосовується і для вже
+        # встановлених пакетів (хуки ідемпотентні).
+        if [[ "$FORCE_HOOKS" == true ]]; then
+            queue_hook "$hook"
+        fi
+
+        return 0
+    fi
+
+    if [[ "$VERBOSE" == true ]]; then
+        info "Встановлення пакета: $package (джерело: $source)"
+    fi
+
+    started="$(now_ms)"
+
+    local result=1
+
+    case "$source" in
+        pacman)
+            install_pacman "$package" && result=0
+            ;;
+
+        aur)
+            install_aur "$package" && result=0
+            ;;
+
+        *)
+            error "Невідоме джерело пакета: $source"
+            progress_line "$package" "ПОМИЛКА: невідоме джерело" "" "$COLOR_RED"
+            FAILED_PACKAGES+=("$package")
+            ((TOTAL_FAILED += 1))
+            return 1
+            ;;
+    esac
+
+    elapsed="$(format_duration "$(($(now_ms) - started))")"
+
+    if [[ "$result" -eq 0 ]]; then
+        ((TOTAL_INSTALLED += 1))
+
+        if [[ "$DRY_RUN" == true ]]; then
+            progress_line "$package" "заплановано (dry-run)" "$elapsed" "$COLOR_BLUE"
+        else
+            progress_line "$package" "встановлено" "$elapsed" "$COLOR_GREEN"
+        fi
+
+        # Хук додається до черги лише після успішного
+        # встановлення відповідного пакета.
+        queue_hook "$hook"
+    else
+        progress_line "$package" "ПОМИЛКА" "$elapsed" "$COLOR_RED"
+        error "Не вдалося встановити: $package"
+        FAILED_PACKAGES+=("$package")
+        ((TOTAL_FAILED += 1))
+        return 1
+    fi
+}
+
+# ============================================================
+# ОБРОБКА КАТЕГОРІЇ
+# ============================================================
+
+# Обробляє категорію: спершу вже встановлені, потім решта.
+process_category() {
+    local category="$1"
+    local package
+    local package_key
+    local installed_count=0
+    local total_count
+    local -a pacman_packages=()
+    local -a aur_packages=()
+    local -a to_install_pacman=()
+    local -a to_install_aur=()
+
+    header "Категорія: $category"
+
+    CATEGORY_SKIPPED=()
+
+    read -r -a pacman_packages <<<"${CATEGORY_PACMAN[$category]}"
+    read -r -a aur_packages <<<"${CATEGORY_AUR[$category]}"
+
+    # Перший прохід: визначаємо, що вже встановлено. Прогрес далі
+    # рахує лише реальні дії, тому номери не стрибають.
+    for package in "${pacman_packages[@]}"; do
+        [[ -z "$package" ]] && continue
+
+        # Ключ формуємо окремо: пробіли навколо | у subscript
+        # зробили б ключ "Категорія | пакет" і хук би не знайшовся.
+        package_key="$category|$package"
+
+        if is_installed "$package"; then
+            ((installed_count += 1))
+            ((TOTAL_SKIPPED += 1))
+            CATEGORY_SKIPPED+=("$package")
+
+            if [[ "$FORCE_HOOKS" == true ]]; then
+                queue_hook "${PACKAGE_HOOKS[$package_key]-}"
+            fi
+        else
+            to_install_pacman+=("$package")
+        fi
+    done
+
+    for package in "${aur_packages[@]}"; do
+        [[ -z "$package" ]] && continue
+
+        package_key="$category|$package"
+
+        if is_installed "$package"; then
+            ((installed_count += 1))
+            ((TOTAL_SKIPPED += 1))
+            CATEGORY_SKIPPED+=("$package")
+
+            if [[ "$FORCE_HOOKS" == true ]]; then
+                queue_hook "${PACKAGE_HOOKS[$package_key]-}"
+            fi
+        else
+            to_install_aur+=("$package")
+        fi
+    done
+
+    total_count=$((installed_count + ${#to_install_pacman[@]} + ${#to_install_aur[@]}))
+
+    info "Пакетів: $total_count — вже встановлено: $installed_count, до встановлення: $((${#to_install_pacman[@]} + ${#to_install_aur[@]}))"
+
+    if [[ "$VERBOSE" == true ]]; then
+        for package in "${CATEGORY_SKIPPED[@]}"; do
+            info "Вже встановлено: $package"
+        done
+    elif [[ "${#CATEGORY_SKIPPED[@]}" -gt 0 ]]; then
+        # Замість рядка на кожен встановлений пакет — один зведений.
+        info "Уже встановлено (${#CATEGORY_SKIPPED[@]}): ${CATEGORY_SKIPPED[*]}"
+    fi
+
+    for package in "${to_install_pacman[@]}"; do
+        install_package "$category" "$package" pacman || true
+    done
+
+    for package in "${to_install_aur[@]}"; do
+        install_package "$category" "$package" aur || true
+    done
+}
+
+# ============================================================
+# ВИБІР КАТЕГОРІЙ
+# ============================================================
+
+# Повертає список категорій для обробки: усі або одну обрану.
+select_categories() {
+    local category
+
+    if [[ "$REQUESTED_CATEGORY" == "all" ]]; then
+        get_categories
+        return 0
+    fi
+
+    category="$(detect_category "$REQUESTED_CATEGORY")" || {
+        error "Категорію не знайдено: $REQUESTED_CATEGORY"
+        return 1
+    }
+
+    printf '%s\n' "$category"
+}
+
+# Кількість пакетів, які реально треба встановити (для прогресу).
+# Заодно заповнює кеш INSTALLED_STATUS, тож повтори не турбують pacman.
+# Рахує пакети до встановлення для прогресу; заповнює кеш статусів.
+count_actions() {
+    local categories="$1"
+    local category
+    local package
+    local count=0
+    local -a list=()
+
+    while IFS= read -r category; do
+        [[ -z "$category" ]] && continue
+
+        read -r -a list <<<"${CATEGORY_PACMAN[$category]}"
+
+        for package in "${list[@]}"; do
+            [[ -z "$package" ]] && continue
+
+            if ! is_installed "$package"; then
+                ((count += 1))
+            fi
+        done
+
+        read -r -a list <<<"${CATEGORY_AUR[$category]}"
+
+        for package in "${list[@]}"; do
+            [[ -z "$package" ]] && continue
+
+            if ! is_installed "$package"; then
+                ((count += 1))
+            fi
+        done
+    done <<<"$categories"
+
+    printf '%s\n' "$count"
+}
+
+# ============================================================
+# АРГУМЕНТИ КОМАНДНОГО РЯДКА
+# ============================================================
+
+# Друкує довідку, зокрема перелік категорій.
+show_help() {
+    # Каталог може ще не бути розібраним (виклик через --help).
+    if [[ "${#CATEGORY_ORDER[@]}" -eq 0 ]]; then
+        parse_catalog >/dev/null 2>&1 || true
+    fi
+
+    cat <<EOF
+Використання:
+  ./$SCRIPT_NAME <категорія> [параметри]
+
+Категорії:
+EOF
+
+    local category
+
+    while IFS= read -r category; do
+        printf '  %-20s %s\n' "$(category_slug "$category")" "$category"
+    done < <(get_categories)
+
+    cat <<EOF
+
+Спеціальні параметри:
+  all            Встановити всі категорії
+  -n, --dry-run  Показати заплановані дії без змін
+      --hooks    Застосувати хуки і для вже встановлених пакетів
+      --catalog FILE  Використати зовнішній каталог пакетів
+  -q, --quiet    Показувати лише помилки
+      --verbose  Детальний вивід: кожен пакет, команди
+  -h, --help     Показати довідку
+  -V, --version  Показати версію
+
+Змінні середовища:
+  DOTM=шлях      Шлях до dotm (типово: $SCRIPT_DIR/dotm, корінь
+                 git-репозиторію або PATH)
+
+Примітки:
+  - Для AUR-пакетів потрібен paru. Якщо його немає, скрипт збере
+    його з AUR через makepkg (потрібні base-devel, rust/cargo).
+  - Перед встановленням рекомендовано оновити систему: sudo pacman -Syu
+
+Приклади:
+  ./$SCRIPT_NAME system
+  ./$SCRIPT_NAME terminal
+  ./$SCRIPT_NAME terminal --hooks
+  ./$SCRIPT_NAME development
+  ./$SCRIPT_NAME file-managers
+  ./$SCRIPT_NAME internet
+  ./$SCRIPT_NAME all
+  ./$SCRIPT_NAME terminal -n
+  ./$SCRIPT_NAME terminal --verbose
+  DOTM=/шлях/до/dotm ./$SCRIPT_NAME terminal --hooks
+EOF
+}
+
+# Розбирає аргументи CLI; без категорії показує довідку й повертає 1.
+parse_arguments() {
+    local arg
+
+    while (($# > 0)); do
+        arg="$1"
+
+        case "$arg" in
+            -n | --dry-run)
+                DRY_RUN=true
+                ;;
+
+            --hooks | --force-hooks)
+                FORCE_HOOKS=true
+                ;;
+
+            --catalog)
+                if (($# < 2)); then
+                    error "Параметр --catalog потребує шляху до файлу."
+                    return 1
+                fi
+
+                if [[ ! -r "$2" ]]; then
+                    error "Не вдалося прочитати каталог: $2"
+                    return 1
+                fi
+
+                PACKAGE_CONFIG="$(<"$2")"
+                shift
+                ;;
+
+            -q | --quiet)
+                QUIET=true
+                VERBOSE=false
+                ;;
+
+            --verbose)
+                VERBOSE=true
+                QUIET=false
+                ;;
+
+            --help | -h)
+                show_help
+                exit 0
+                ;;
+
+            --version | -v | -V)
+                printf '%s v%s\n' "$SCRIPT_NAME" "$VERSION"
+                exit 0
+                ;;
+
+            -*)
+                error "Невідомий параметр: $arg"
+                return 1
+                ;;
+
+            *)
+                if [[ -n "$REQUESTED_CATEGORY" ]]; then
+                    error "Вкажіть лише одну категорію."
+                    return 1
+                fi
+
+                # Нормалізуємо введення: регістр, пробіли, "File Managers".
+                REQUESTED_CATEGORY="$(category_slug "$(trim "${arg,,}")")"
+                ;;
+        esac
+
+        shift
+    done
+
+    if [[ -z "$REQUESTED_CATEGORY" ]]; then
+        show_help
+        return 1
+    fi
+}
+
+# ============================================================
+# ПІДСУМКОВА СТАТИСТИКА
+# ============================================================
+
+# Друкує підсумок, наступні кроки та фінальний статус.
+show_summary() {
+    local elapsed_seconds
+    local step
+    local -a next_steps=()
+
+    if [[ "$QUIET" == true ]]; then
+        return 0
+    fi
+
+    header "Підсумок"
+
+    summary_line "$(printf 'Встановлено / заплановано: %s' "$TOTAL_INSTALLED")"
+    summary_line "$(printf 'Пропущено:                 %s' "$TOTAL_SKIPPED")"
+    summary_line "$(printf 'Помилок встановлення:      %s' "$TOTAL_FAILED")"
+
+    if [[ "$DRY_RUN" == true ]]; then
+        summary_line "$(printf 'Хуків заплановано:         %s' "${#PENDING_HOOK_ORDER[@]}")"
+    else
+        summary_line "$(printf 'Успішних хуків:             %s' "$TOTAL_HOOKS")"
+        summary_line "$(printf 'Помилок хуків:              %s' "$TOTAL_HOOK_FAILED")"
+    fi
+
+    if [[ -n "$START_TIME" ]]; then
+        elapsed_seconds="$(($(date +%s) - START_TIME))"
+        summary_line "$(printf 'Тривалість:                %s' "$(format_elapsed "$elapsed_seconds")")"
+    fi
+
+    if [[ "${#FAILED_PACKAGES[@]}" -gt 0 ]]; then
+        summary_line "$(printf 'Невдалі пакети:             %s' "${FAILED_PACKAGES[*]}")"
+        next_steps+=("Повторіть невдалі пакети: ./$SCRIPT_NAME <категорія>")
+    fi
+
+    if [[ "${#FAILED_HOOKS[@]}" -gt 0 ]]; then
+        summary_line "$(printf 'Невдалі хуки:               %s' "${FAILED_HOOKS[*]}")"
+    fi
+
+    if [[ "$NEED_RELOGIN" == true ]]; then
+        next_steps+=("Перелогініться, щоб застосувати групу docker.")
+    fi
+
+    if [[ "$NEED_CHSH" == true ]]; then
+        next_steps+=("Змініть типовий shell: chsh -s /usr/bin/zsh")
+    fi
+
+    if [[ "$NEED_SNAPPER_CONFIG" == true ]]; then
+        next_steps+=("Створіть конфігурацію Snapper: sudo snapper -c root create-config /")
+    fi
+
+    if [[ "${#next_steps[@]}" -gt 0 ]]; then
+        printf '\nНаступні кроки:\n'
+
+        for step in "${next_steps[@]}"; do
+            printf '  • %s\n' "$step"
+        done
+    fi
+
+    if [[ "$TOTAL_FAILED" -gt 0 || "$TOTAL_HOOK_FAILED" -gt 0 ]]; then
+        warning "Завершено з помилками."
+    elif [[ "$DRY_RUN" == true ]]; then
+        success "Перевірку завершено. Система не змінювалася."
+    else
+        success "Усі операції завершено."
+    fi
+}
+
+# ============================================================
+# MAIN
+# ============================================================
+
+# Точка входу: аргументи, каталог, категорії, встановлення, хуки, підсумок.
+main() {
+    local category
+    local selected_categories
+
+    START_TIME="$(date +%s)"
+
+    parse_arguments "$@" || return 1
+
+    # Каталог перевіряється до виконання будь-яких дій.
+    if ! parse_catalog; then
+        error "Каталог пакетів містить помилки."
+        return 1
+    fi
+
+    # Категорія перевіряється до sudo: друкарська помилка не має
+    # вимагати пароля root.
+    selected_categories="$(select_categories)" || return 1
+
+    PROGRESS_TOTAL="$(count_actions "$selected_categories")"
+    PROGRESS_WIDTH="${#PROGRESS_TOTAL}"
+
+    if [[ "$PROGRESS_WIDTH" -lt 1 ]]; then
+        PROGRESS_WIDTH=1
+    fi
+
+    if [[ "$DRY_RUN" == true && "$QUIET" != true ]]; then
+        echo
+        warning "Режим DRY-RUN: зміни до системи не вносяться."
+    fi
+
+    check_system || return 1
+
+    while IFS= read -r category; do
+        [[ -z "$category" ]] && continue
+
+        process_category "$category"
+    done <<<"$selected_categories"
+
+    run_hooks
+
+    show_summary
+
+    if [[ "$TOTAL_FAILED" -gt 0 || "$TOTAL_HOOK_FAILED" -gt 0 ]]; then
+        return 1
+    fi
+
+    return 0
+}
+
+main "$@"
