@@ -385,11 +385,13 @@ hook_yazi() {
 hook_git() {
     local name
     local email
+    local branch
 
     info "Перевірка Git..."
 
     name="$(git config --global user.name || true)"
     email="$(git config --global user.email || true)"
+    branch="$(git config --global init.defaultBranch || true)"
 
     if [[ -z "$name" ]]; then
         if [[ -t 0 ]]; then
@@ -417,6 +419,20 @@ hook_git() {
         fi
     else
         info "Git user.email вже налаштовано."
+    fi
+
+    if [[ -z "$branch" ]]; then
+        if [[ -t 0 ]]; then
+            read -r -p "Гілка default для Git (наприклад main): " branch
+        else
+            warning "Немає термінала для введення Git init.defaultBranch — пропущено."
+        fi
+
+        if [[ -n "$branch" ]]; then
+            git config --global init.defaultBranch "$branch" || return 1
+        fi
+    else
+        info "Git init.defaultBranch вже налаштовано."
     fi
 
     success "Перевірку Git завершено."
