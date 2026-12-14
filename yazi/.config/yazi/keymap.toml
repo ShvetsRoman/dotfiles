@@ -1,4 +1,14 @@
 [[mgr.prepend_keymap]]
+on = ";"
+run = "plugin custom-shell -- zsh --interactive"
+desc = "Інтерактивний Zsh"
+
+[[mgr.prepend_keymap]]
+on = ":"
+run = "plugin custom-shell -- zsh --interactive --block"
+desc = "Інтерактивний Zsh (block)"
+
+[[mgr.prepend_keymap]]
 on   = "f"
 run  = "plugin jump-to-char"
 desc = "Стрибнути до файлу за символом"

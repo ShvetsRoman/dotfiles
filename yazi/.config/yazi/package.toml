@@ -28,6 +28,11 @@ use = "KKV9/compress"
 rev = "80e5268"
 hash = "868db729374b97871bc30b96d0e9061f"
 
+[[plugin.deps]]
+use = "AnirudhG07/custom-shell"
+rev = "6f68404"
+hash = "32558ab53db6009fb2b0c131c437a139"
+
 [[flavor.deps]]
 use = "AdithyanA2005/nord"
 rev = "5bafa82"
