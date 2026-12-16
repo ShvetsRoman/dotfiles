@@ -205,6 +205,10 @@ progress_line() {
 # pacman = package1 package2
 # aur = package3 package4
 #
+# pacman і aur необов'язкові окремо: відсутній рядок означає
+# порожній список, тож секція може бути лише з pacman або лише
+# з aur. Але оголошений має бути хоча б один із цих параметрів.
+#
 # hook.package1 = hook_function
 # hook.package2 = hook_function
 #
@@ -233,6 +237,11 @@ hook.kitty = hook_kitty
 hook.bat = hook_bat
 hook.eza = hook_eza
 hook.fzf = hook_fzf
+
+[Fonts]
+pacman = ttf-nerd-fonts-symbols-mono
+aur =
+hook.ttf-nerd-fonts-symbols-mono = hook_fonts
 
 [File Managers]
 pacman = mc yazi
@@ -369,6 +378,13 @@ hook_eza() {
 # Підключає конфігурацію fzf.
 hook_fzf() {
     run_external_hook dotm link fzf -d --no-backup
+}
+
+# Підключає конфігурацію font.
+hook_fonts() {
+    run_external_hook dotm link fonts -d --no-backup
+    command -v fc-cache >/dev/null || return 0
+    fc-cache -fv >/dev/null && success 'Кеш шрифтів оновлено'
 }
 
 # Підключає конфігурацію mc.
@@ -804,13 +820,15 @@ parse_catalog() {
 
     for category in "${CATEGORY_ORDER[@]}"; do
 
-        # Обов'язкові параметри
-        for source in pacman aur; do
-            if [[ ! -v "SEEN_KEYS[$category|$source]" ]]; then
-                error "У секції '$category' відсутній параметр '$source'."
-                valid=false
-            fi
-        done
+        # pacman та aur необов'язкові окремо: відсутній рядок означає
+        # порожній список (CATEGORY_PACMAN і CATEGORY_AUR уже
+        # проініціалізовано порожніми рядками), тож секція може бути
+        # лише з pacman або лише з aur. Але хоча б один із параметрів
+        # має бути оголошений, інакше секція не має сенсу.
+        if [[ ! -v "SEEN_KEYS[$category|pacman]" && ! -v "SEEN_KEYS[$category|aur]" ]]; then
+            error "У секції '$category' відсутні параметри 'pacman' та 'aur': потрібен хоча б один."
+            valid=false
+        fi
 
         # Перевірка пакетів у кожному джерелі
         for source in pacman aur; do
