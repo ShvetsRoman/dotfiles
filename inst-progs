@@ -107,6 +107,14 @@ DOTM="${DOTM:-}"
 PARU_ATTEMPTED=false    # спробу встановлення paru вже зроблено
 PARU_NOTICE_SHOWN=false # підказку про paru вже показано (dry-run)
 
+# Команди, потрібні хукам: "команда:пакет". Відсутні ставляться на старті.
+HOOK_DEPENDENCIES=(
+    "curl:curl"
+    "wget:wget"
+    "git:git"
+    "fc-cache:fontconfig"
+)
+
 # Хуки, зібрані під час встановлення; виконуються після всіх пакетів.
 declare -A PENDING_HOOKS=()      # множина назв для дедуплікації
 declare -a PENDING_HOOK_ORDER=() # порядок першого додавання
@@ -1012,6 +1020,59 @@ check_system() {
 # ВСТАНОВЛЕННЯ PARU
 # ============================================================
 
+# Перевіряє команди, потрібні хукам, і встановлює відсутні пакети.
+install_hook_dependencies() {
+    local entry
+    local command_name
+    local package
+    local command_check
+    local -a missing_commands=()
+    local -a missing_packages=()
+
+    for entry in "${HOOK_DEPENDENCIES[@]}"; do
+        command_name="${entry%%:*}"
+        package="${entry#*:}"
+
+        if command -v "$command_name" &>/dev/null; then
+            continue
+        fi
+
+        missing_commands+=("$command_name")
+
+        if [[ " ${missing_packages[*]} " != *" $package "* ]]; then
+            missing_packages+=("$package")
+        fi
+    done
+
+    if [[ "${#missing_packages[@]}" -eq 0 ]]; then
+        return 0
+    fi
+
+    if [[ "$DRY_RUN" == true ]]; then
+        info "[DRY-RUN] Для хуків потрібно буде встановити: ${missing_packages[*]}"
+        return 0
+    fi
+
+    header "Встановлення залежностей хуків"
+    info "Відсутні команди: ${missing_commands[*]}"
+    info "Встановлення пакетів: ${missing_packages[*]}"
+
+    if ! sudo pacman -S --needed --noconfirm -- "${missing_packages[@]}"; then
+        error "Не вдалося встановити залежності хуків: ${missing_packages[*]}"
+        return 1
+    fi
+
+    for command_check in "${missing_commands[@]}"; do
+        if ! command -v "$command_check" &>/dev/null; then
+            error "Команду не знайдено після встановлення: $command_check"
+            return 1
+        fi
+    done
+
+    success "Залежності хуків встановлено: ${missing_packages[*]}"
+    return 0
+}
+
 # Збирає paru з AUR через makepkg; повторну спробу не робить.
 install_paru() {
     if command -v paru &>/dev/null; then
@@ -1648,6 +1709,21 @@ main() {
     fi
 
     check_system || return 1
+
+    # Залежності хуків і paru ставимо одразу на старті, щоб не змішувати
+    # їх із встановленням пакетів.
+    if ! install_hook_dependencies; then
+        warning "Не всі залежності хуків встановлено — хуки можуть завершитися помилкою."
+    fi
+
+    if [[ "$DRY_RUN" == true ]]; then
+        if ! command -v paru &>/dev/null && [[ "$PARU_NOTICE_SHOWN" == false ]]; then
+            info "[DRY-RUN] Для встановлення AUR-пакетів потрібно буде встановити paru."
+            PARU_NOTICE_SHOWN=true
+        fi
+    elif ! install_paru; then
+        warning "paru недоступний — AUR-пакети буде пропущено."
+    fi
 
     while IFS= read -r category; do
         [[ -z "$category" ]] && continue
