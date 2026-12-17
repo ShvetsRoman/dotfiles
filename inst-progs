@@ -229,7 +229,7 @@ pacman = tar zip unzip unrar 7zip unace
 aur =
 
 [Terminal]
-pacman = zsh zsh-completions zsh-syntax-highlighting zsh-autosuggestions starship kitty bat eza fd ripgrep fzf
+pacman = zsh zsh-completions zsh-syntax-highlighting zsh-autosuggestions starship kitty bat eza fd ripgrep fzf neovim wl-clipboard
 aur =
 hook.zsh = hook_zsh
 hook.starship = hook_starship
@@ -237,6 +237,7 @@ hook.kitty = hook_kitty
 hook.bat = hook_bat
 hook.eza = hook_eza
 hook.fzf = hook_fzf
+hook.neovim = hook_nvim
 
 [Fonts]
 pacman = ttf-nerd-fonts-symbols-mono
@@ -250,10 +251,9 @@ hook.mc = hook_mc
 hook.yazi = hook_yazi
 
 [Development]
-pacman = base-devel git gcc make cmake python python-pip nodejs npm prettier shellcheck neovim wl-clipboard opencode
+pacman = base-devel git gcc make cmake python python-pip nodejs npm prettier shellcheck opencode
 aur =
 hook.git = hook_git
-hook.neovim = hook_nvim
 
 [Internet]
 pacman = curl wget transmission-qt
