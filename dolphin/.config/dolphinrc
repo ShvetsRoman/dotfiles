@@ -65,7 +65,6 @@ Plugins=ai.storyteller.vectorcraft,glycin-image-rs,imagethumbnail,glycin-heif,ex
 
 [Toolbar mainToolBar]
 IconSize=16
-ToolButtonStyle=IconOnly
 
 [UiSettings]
 ColorScheme=McMojave

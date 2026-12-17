@@ -74,8 +74,9 @@ format = "[$user]($style) "
 
 [hostname]
 ssh_only = true
+ssh_symbol = "🌐 "
 style = "bold yellow"
-format = "[$hostname]($style) "
+format = "[$ssh_symbol$hostname]($style) "
 
 # ============================================================
 # ПОТОЧНИЙ КАТАЛОГ
