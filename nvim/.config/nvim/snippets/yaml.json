@@ -1,0 +1,27 @@
+{
+  "Сервіс Docker Compose": {
+    "prefix": "svc",
+    "body": [
+      "${1:service}:",
+      "  image: ${2:image:tag}",
+      "  container_name: ${3:name}",
+      "  restart: unless-stopped",
+      "  ports:",
+      "    - \"${4:8080:80}\""
+    ],
+    "description": "Описати сервіс у docker-compose.yml"
+  },
+  "Том Docker Compose": {
+    "prefix": "vol",
+    "body": [
+      "volumes:",
+      "  - ${1:./data}:${2:/data}"
+    ],
+    "description": "Додати монтування тому"
+  },
+  "Змінна середовища": {
+    "prefix": "env",
+    "body": "environment:\n  - ${1:KEY}=${2:value}",
+    "description": "Додати змінну середовища"
+  }
+}

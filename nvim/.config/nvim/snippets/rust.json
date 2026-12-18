@@ -1,0 +1,47 @@
+{
+  "Головна функція Rust": {
+    "prefix": "fnmain",
+    "body": [
+      "fn main() {",
+      "    ${1:}",
+      "}"
+    ],
+    "description": "Функція main у Rust"
+  },
+  "Структура Rust": {
+    "prefix": "rstruct",
+    "body": [
+      "#[derive(Debug, Clone)]",
+      "struct ${1:Name} {",
+      "    ${2:field}: ${3:Type},",
+      "}"
+    ],
+    "description": "Оголосити структуру з derive"
+  },
+  "Реалізація Rust": {
+    "prefix": "rimpl",
+    "body": [
+      "impl ${1:Type} {",
+      "    pub fn ${2:new}(${3:}) -> Self {",
+      "        Self { ${4:} }",
+      "    }",
+      "}"
+    ],
+    "description": "Блок impl із конструктором"
+  },
+  "Модуль тестів Rust": {
+    "prefix": "rtest",
+    "body": [
+      "#[cfg(test)]",
+      "mod tests {",
+      "    use super::*;",
+      "",
+      "    #[test]",
+      "    fn ${1:test_name}() {",
+      "        ${2:assert!(true);}",
+      "    }",
+      "}"
+    ],
+    "description": "Модуль unit-тестів Rust"
+  }
+}

@@ -41,6 +41,11 @@ require("lazy").setup({
 		enabled = true,
 		notify = false,
 	},
+	rocks = {
+		-- Жоден плагін не використовує luarocks; вимикаємо hererocks,
+		-- щоб не було помилки checkhealth про відсутній luarocks.
+		enabled = false,
+	},
 	change_detection = {
 		enabled = true,
 		notify = false,

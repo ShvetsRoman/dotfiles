@@ -1,0 +1,39 @@
+{
+  "Заголовок sh-скрипту": {
+    "prefix": "shebang",
+    "body": [
+      "#!/bin/sh",
+      "set -eu",
+      "",
+      "${1:}"
+    ],
+    "description": "Shebang і базові перевірки POSIX sh"
+  },
+  "Умова if": {
+    "prefix": "sif",
+    "body": [
+      "if [ ${1:condition} ]; then",
+      "\t${2:}",
+      "fi"
+    ],
+    "description": "Умовний блок POSIX sh"
+  },
+  "Цикл for": {
+    "prefix": "sfor",
+    "body": [
+      "for ${1:item} in ${2:items}; do",
+      "\t${3:}",
+      "done"
+    ],
+    "description": "Цикл for у POSIX sh"
+  },
+  "Функція": {
+    "prefix": "sfunc",
+    "body": [
+      "${1:name}() {",
+      "\t${2:}",
+      "}"
+    ],
+    "description": "Оголосити функцію POSIX sh"
+  }
+}

@@ -1,11 +1,11 @@
 -- NEOVIM
--- Персональна конфігурація Neovim 0.12
+-- Персональна конфігурація Neovim 0.13
 
 vim.g.mapleader = " "
 vim.g.maplocalleader = "\\"
 
 require("config.options")
-require("config.filetypes")
+require("core.filetypes")
 require("config.lanmap")
 require("config.keymaps")
 require("config.autocmds")

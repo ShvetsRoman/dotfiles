@@ -1,0 +1,49 @@
+{
+  "Заголовок Bash-скрипту": {
+    "prefix": "shebang",
+    "body": [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "",
+      "${1:}"
+    ],
+    "description": "Shebang і суворий режим Bash"
+  },
+  "Умова if": {
+    "prefix": "bif",
+    "body": [
+      "if [[ ${1:condition} ]]; then",
+      "\t${2:}",
+      "fi"
+    ],
+    "description": "Умовний блок Bash"
+  },
+  "Цикл for": {
+    "prefix": "bfor",
+    "body": [
+      "for ${1:item} in ${2:items}; do",
+      "\t${3:}",
+      "done"
+    ],
+    "description": "Цикл for у Bash"
+  },
+  "Функція": {
+    "prefix": "bfunc",
+    "body": [
+      "${1:name}() {",
+      "\t${2:}",
+      "}"
+    ],
+    "description": "Оголосити функцію Bash"
+  },
+  "Перевірка змінної": {
+    "prefix": "bisset",
+    "body": [
+      "if [[ -z \"${1:VAR}\" ]]; then",
+      "\techo \"Потрібна змінна ${1:VAR}\" >&2",
+      "\texit 1",
+      "fi"
+    ],
+    "description": "Перевірити, що змінна середовища задана"
+  }
+}

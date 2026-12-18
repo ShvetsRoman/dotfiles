@@ -1,0 +1,48 @@
+{
+  "Локальна функція": {
+    "prefix": "lfunc",
+    "body": [
+      "local function ${1:name}(${2:args})",
+      "\t${3:-- тіло}",
+      "end"
+    ],
+    "description": "Оголосити локальну функцію Lua"
+  },
+  "Умова if": {
+    "prefix": "lif",
+    "body": [
+      "if ${1:condition} then",
+      "\t${2:}",
+      "end"
+    ],
+    "description": "Блок if ... then ... end"
+  },
+  "Цикл ipairs": {
+    "prefix": "lfori",
+    "body": [
+      "for ${1:i}, ${2:value} in ipairs(${3:list}) do",
+      "\t${4:}",
+      "end"
+    ],
+    "description": "Цикл for по ipairs"
+  },
+  "Цикл pairs": {
+    "prefix": "lforp",
+    "body": [
+      "for ${1:key}, ${2:value} in pairs(${3:table}) do",
+      "\t${4:}",
+      "end"
+    ],
+    "description": "Цикл for по pairs"
+  },
+  "Виклик require": {
+    "prefix": "lreq",
+    "body": "local ${1:module} = require(\"${2:name}\")",
+    "description": "Локальний require модуля"
+  },
+  "vim.notify": {
+    "prefix": "lnotify",
+    "body": "vim.notify(${1:message}, vim.log.levels.${2:INFO})",
+    "description": "Показати повідомлення через vim.notify"
+  }
+}
