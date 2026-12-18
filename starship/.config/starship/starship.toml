@@ -24,6 +24,7 @@ $os\
 $username\
 $hostname\
 $directory\
+${custom.giturl}\
 $git_branch\
 $git_status\
 $git_state\
@@ -86,20 +87,60 @@ format = "[$ssh_symbol$hostname]($style) "
 style = "bold blue"
 format = "[$path]($style)[$read_only]($read_only_style) "
 home_symbol = "~"
-truncation_length = 1
+truncation_length = 5
 truncation_symbol = "…/"
 truncate_to_repo = false
 read_only = " 󰌾"
 read_only_style = "red"
+
+[directory.substitutions]
+"Documents" = "󰈙 Documents"
+"Downloads" = " Downloads"
+"Music" = " Music"
+"Videos" = "󰕧 Videos"
+"Pictures" = " Pictures"
+"Developer" = "󰲋 Developer"
+"Others" = " Others"
+
+# ============================================================
+# GIT
+# ============================================================
+
+[custom.giturl]
+description = "Display symbol for remote Git server"
+command = """
+GIT_REMOTE=$(command git ls-remote --get-url 2> /dev/null)
+if [[ "$GIT_REMOTE" =~ "github" ]]; then
+    GIT_REMOTE_SYMBOL=" "
+elif [[ "$GIT_REMOTE" =~ "codeberg" ]]; then
+    GIT_REMOTE_SYMBOL="󰲋 "
+elif [[ "$GIT_REMOTE" =~ "gitlab" ]]; then
+    GIT_REMOTE_SYMBOL=" "
+elif [[ "$GIT_REMOTE" =~ "bitbucket" ]]; then
+    GIT_REMOTE_SYMBOL=" "
+elif [[ "$GIT_REMOTE" =~ "git" ]]; then
+    GIT_REMOTE_SYMBOL=" "
+else
+    GIT_REMOTE_SYMBOL=" "
+fi
+echo "$GIT_REMOTE_SYMBOL "
+"""
+when = "git rev-parse --is-inside-work-tree 2> /dev/null"
+format = "$output"
+require_repo = true
+ignore_timeout = true
 
 # ============================================================
 # ПОТОЧНА ГІЛКА GIT
 # ============================================================
 
 [git_branch]
-symbol = " "
-style = "bold mauve"
-format = "[$symbol$branch]($style)"
+# symbol = " "
+# style = "bold mauve"
+# format = "[$symbol$branch]($style)"
+symbol = "[](surface) "
+style = "fg:lavender bg:surface"
+format =  "  [$symbol$branch]($style)[](surface)"
 
 # ============================================================
 # СТАН GIT-РЕПОЗИТОРІЮ
@@ -109,16 +150,16 @@ format = "[$symbol$branch]($style)"
 style = "bold yellow"
 format = '([$all_status$ahead_behind]($style) )'
 
-conflicted = " =${count} "
-ahead = " ⇡${count}"
-behind = " ⇣${count}"
-diverged = " ⇕⇡${ahead_count} ⇣${behind_count}"
-untracked = " ?${count}"
-stashed = " 󰏗${count}"
-modified = " !${count}"
-staged = " +${count}"
-renamed = " »${count}"
-deleted = " ✘${count}"
+conflicted = "[ =${count}](red bold)"
+ahead = "[ ⇡${count}](teal)"
+behind = "[ ⇣${count}](peach)"
+diverged = "[ ⇕⇡${ahead_count} ⇣${behind_count}](mauve)"
+untracked = "[ ?${count}](red)"
+stashed = "[ 󰏗${count}](lavender)"
+modified = "[ !${count}](yellow)"
+staged = "[ +${count}](green)"
+renamed = "[ »${count}](blue)"
+deleted = "[ ✘${count}](red)"
 
 # ============================================================
 # ПОТОЧНИЙ СТАН ОПЕРАЦІЙ GIT
@@ -182,7 +223,7 @@ shell = ["bash"]
 # ============================================================
 
 [cmd_duration]
-min_time = 2000
+min_time = 5000
 show_milliseconds = false
 style = "bold yellow"
 format = "󱎫 [$duration]($style) "
@@ -204,7 +245,7 @@ format = "[$symbol$number]($style) "
 disabled = false
 time_format = "%H:%M"
 style = "dimmed overlay"
-format = "[$time]($style)"
+format = "[ $time]($style)"
 
 # ============================================================
 # СТАТУС ПОПЕРЕДНЬОЇ КОМАНДИ
@@ -224,22 +265,16 @@ map_symbol = true
 
 [character]
 disabled = false
-
 # Успішне виконання попередньої команди.
 success_symbol = "[➜](bold green)"
-
 # Попередня команда завершилася з помилкою.
 error_symbol = "[➜](bold red)"
-
 # Vi normal mode.
 vimcmd_symbol = "[❮](bold mauve)"
-
 # Vi replace-one mode.
 vimcmd_replace_one_symbol = "[❮](bold peach)"
-
 # Vi replace mode.
 vimcmd_replace_symbol = "[❮](bold peach)"
-
 # Vi visual mode.
 vimcmd_visual_symbol = "[❮](bold yellow)"
 
@@ -249,13 +284,10 @@ vimcmd_visual_symbol = "[❮](bold yellow)"
 
 [package]
 disabled = true
-
 [aws]
 disabled = true
-
 [gcloud]
 disabled = true
-
 [azure]
 disabled = true
 
