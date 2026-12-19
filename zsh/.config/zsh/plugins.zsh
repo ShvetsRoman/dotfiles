@@ -8,7 +8,7 @@
 # ------------------------------------------------------------
 
 # >>> themes_manager >>>
-source "${ZSH_CONFIG_DIR:-/home/roman/.config/zsh}/colors.zsh"
+source "${ZSH_CONFIG_DIR:-${0:A:h}}/colors.zsh"
 # <<< themes_manager <<<
 
 # ============================================================
