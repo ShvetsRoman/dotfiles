@@ -45,7 +45,8 @@ APP_ICONS = {
     "podman": "󰡨",
 
     # Network
-    "ssh": "󰣀",
+    # "ssh": "󰣀",
+    "ssh": "󰖟",
     "curl": "󰖟",
     "wget": "󰖟",
 
@@ -126,10 +127,9 @@ def draw_title(data: dict) -> str:
     app_icon = get_app_icon(executable)
     folder_name = get_folder_name(working_directory)
 
-    return (
+    if str(executable) == "ssh":
+        return f"{index}: {app_icon} {executable} "
+    else:
         # f"󰆍 {index}: "
-        f"{index}: "
-        f"{app_icon} {executable} "
-        f"{FOLDER_ICON} {folder_name}"
-    )
+        return f"{index}: {app_icon} {executable} {FOLDER_ICON} {folder_name}"
 
