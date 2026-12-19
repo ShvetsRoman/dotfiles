@@ -1,0 +1,26 @@
+# Згенеровано themes_manager — не редагувати вручну
+# Тема: McMojave Light
+
+background = #F5F5F7
+foreground = #33353B
+cursor-color = #206CC0
+cursor-text = #FFFFFF
+selection-background = #ADC5E1
+selection-foreground = #0E3662
+
+palette = 0=#34363C
+palette = 1=#C61A23
+palette = 2=#367D36
+palette = 3=#8C681C
+palette = 4=#206CC0
+palette = 5=#7838A9
+palette = 6=#3C739F
+palette = 7=#55585F
+palette = 8=#6E727B
+palette = 9=#E2222D
+palette = 10=#419641
+palette = 11=#AA7E22
+palette = 12=#297DDB
+palette = 13=#8B43C1
+palette = 14=#4685B9
+palette = 15=#24262B

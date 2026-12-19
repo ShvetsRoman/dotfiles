@@ -30,7 +30,7 @@ return {
 	},
 
 	brights = {
-		"#48494F",
+		"#A6A7AC",
 		"#FF9EA3",
 		"#B4E5B4",
 		"#F3DCA6",
