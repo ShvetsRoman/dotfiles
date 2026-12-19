@@ -173,10 +173,25 @@ format = '[$state( $progress_current/$progress_total)]($style) '
 # PYTHON
 # ============================================================
 
+# [python]
+# symbol = " "
+# style = "yellow"
+# format = ' via [$symbol$version( [\($virtualenv\)](green))]($style) '
+
 [python]
 symbol = " "
 style = "yellow"
-format = ' via [$symbol$version( \($virtualenv\))]($style) '
+format = ' via [$symbol$version( [\($virtualenv\)](green))]($style) '
+python_binary = ["python3", "python"]
+detect_extensions = ["py"]
+detect_files = [
+    "requirements.txt",
+    "pyproject.toml",
+    "Pipfile",
+    "tox.ini",
+    ".python-version",
+]
+detect_folders = [".venv", "venv"]
 
 # ============================================================
 # NODE.JS
