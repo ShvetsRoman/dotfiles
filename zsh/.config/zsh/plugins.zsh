@@ -16,7 +16,8 @@ source "${ZSH_CONFIG_DIR:-${0:A:h}}/colors.zsh"
 # Підказки команд на основі історії.
 # ============================================================
 
-if [[ -r /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
+UP_AUTOSUGGESTIONS=true
+if [[ "$UP_AUTOSUGGESTIONS" == "true" && -r /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
     # Колір тексту запропонованої команди.
     ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=${ZSH_TM_GRAY}"
 
@@ -68,7 +69,8 @@ fi
 # Завантажується останнім серед ZLE-плагінів.
 # ============================================================
 
-if [[ -r /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+UP_SYNTAX_HIGHLIGHTING=true
+if [[ "$UP_SYNTAX_HIGHLIGHTING" == "true" && -r /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
     # Підсвічування синтаксису команд.
     # Створити асоціативний масив стилів.
     typeset -gA ZSH_HIGHLIGHT_STYLES

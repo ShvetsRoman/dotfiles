@@ -25,10 +25,7 @@ fi
 
 # Користувацькі програми мають пріоритет над системними.
 if [[ -d "$HOME/.local/bin" ]]; then
-    path=(
-        "$HOME/.local/bin"
-        $path
-    )
+    path=("$HOME/.local/bin" $path)
 fi
 # Видалити дублікати з PATH.
 typeset -U path PATH
