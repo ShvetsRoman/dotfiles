@@ -10,12 +10,8 @@ M.servers = {
 	"bashls",
 	"jsonls",
 	"yamlls",
-	"html",
-	"cssls",
-	"ts_ls",
 	"dockerls",
 	"docker_compose_language_service",
-	"intelephense",
 }
 
 function M.setup()

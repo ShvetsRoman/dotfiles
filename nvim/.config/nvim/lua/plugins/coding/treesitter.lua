@@ -23,18 +23,8 @@ local parsers = {
 	"markdown",
 	"markdown_inline",
 
-	-- Web
-	"html",
-	"css",
-	"javascript",
-	"typescript",
-	"tsx",
-
 	-- Docker
 	"dockerfile",
-
-	-- PHP
-	"php",
 
 	-- SQL
 	"sql",
@@ -72,19 +62,8 @@ local filetypes = {
 	-- Markdown
 	"markdown",
 
-	-- Web
-	"html",
-	"css",
-	"javascript",
-	"javascriptreact",
-	"typescript",
-	"typescriptreact",
-
 	-- Docker
 	"dockerfile",
-
-	-- PHP
-	"php",
 
 	-- SQL
 	"sql",
@@ -126,10 +105,6 @@ return {
 				"bash",
 				"zsh",
 			})
-
-			vim.treesitter.language.register("javascript", "javascriptreact")
-
-			vim.treesitter.language.register("tsx", "typescriptreact")
 
 			vim.treesitter.language.register("vimdoc", "help")
 

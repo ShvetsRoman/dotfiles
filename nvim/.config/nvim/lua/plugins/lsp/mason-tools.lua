@@ -1,5 +1,9 @@
 -- MASON TOOLS
--- Автоматичне встановлення інструментів розробки
+-- Автоматичне встановлення інструментів розробки.
+-- Список інструментів береться з lua/core/formatting.lua, щоб не дублювати
+-- його між Mason і conform.nvim.
+
+local formatting = require("core.formatting")
 
 return {
 	{
@@ -10,20 +14,8 @@ return {
 		},
 
 		opts = {
-			-- ІНСТРУМЕНТИ ДЛЯ ВСТАНОВЛЕННЯ
-			ensure_installed = {
-				-- Lua
-				"stylua",
-
-				-- Shell
-				"shfmt",
-
-				-- Web / JSON / YAML / Markdown
-				"prettier",
-
-				-- PHP
-				"php-cs-fixer",
-			},
+			-- ІНСТРУМЕНТИ ДЛЯ ВСТАНОВЛЕННЯ (єдине джерело — core.formatting.tools)
+			ensure_installed = formatting.tools,
 
 			-- Не оновлювати автоматично
 			auto_update = false,

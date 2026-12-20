@@ -9,7 +9,6 @@ M.tools = {
 	"stylua",
 	"shfmt",
 	"prettier",
-	"php-cs-fixer",
 }
 
 -- Відповідність типів файлів і форматувальників.
@@ -31,24 +30,6 @@ M.formatters_by_ft = {
 
 	-- Markdown
 	markdown = { "prettier" },
-
-	-- HTML
-	html = { "prettier" },
-
-	-- CSS
-	css = { "prettier" },
-	scss = { "prettier" },
-
-	-- JavaScript
-	javascript = { "prettier" },
-	javascriptreact = { "prettier" },
-
-	-- TypeScript
-	typescript = { "prettier" },
-	typescriptreact = { "prettier" },
-
-	-- PHP
-	php = { "php_cs_fixer" },
 }
 
 -- Додаткові параметри окремих форматувальників.
