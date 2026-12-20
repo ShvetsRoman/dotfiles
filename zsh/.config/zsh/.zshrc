@@ -191,9 +191,6 @@ fi
 
 if (($+commands[fzf])); then
     eval "$(fzf --zsh)"
-    if [[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/fzf/fzf.zsh" ]]; then
-        source "${XDG_CONFIG_HOME:-$HOME/.config}/fzf/fzf.zsh"
-    fi
 fi
 
 if (($+commands[zoxide])); then
