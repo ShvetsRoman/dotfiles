@@ -649,14 +649,6 @@ return {
 				desc = "Розумний пошук",
 			},
 
-			{
-				"<leader>fs",
-				function()
-					Snacks.picker.smart()
-				end,
-				desc = "Розумний пошук",
-			},
-
 			-- Find Files
 			{
 				"<leader>ff",
