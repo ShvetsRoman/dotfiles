@@ -3,7 +3,7 @@
 
 vim.filetype.add({
 	extension = {
-		conf = "setupconf",
+		conf = "conf",
 	},
 
 	filename = {

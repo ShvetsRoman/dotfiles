@@ -138,13 +138,15 @@ function M.persist(value)
 		return false
 	end
 
-	local ok_rename, err = pcall(vim.uv.fs_rename, tmp, path)
-	if not ok_rename then
+	local ok_rename, result, err = pcall(vim.uv.fs_rename, tmp, path)
+	if not ok_rename or not result then
 		pcall(vim.fn.delete, tmp)
-		vim.notify("Transparency: не вдалося оновити " .. path .. ": " .. tostring(err), vim.log.levels.ERROR)
+		vim.notify(
+			"Transparency: не вдалося оновити " .. path .. ": " .. tostring(ok_rename and err or result),
+			vim.log.levels.ERROR
+		)
 		return false
 	end
-
 	return true
 end
 
@@ -211,14 +213,11 @@ function M.setup()
 	-- Ручна зміна vim.g.transparent_background не викликає події,
 	-- тому перевіряємо розбіжність на звичайних подіях редактора.
 	local group = vim.api.nvim_create_augroup("ThemesManagerTransparency", { clear = true })
-	vim.api.nvim_create_autocmd(
-		{ "CursorHold", "CursorHoldI", "FocusGained", "WinEnter", "BufEnter" },
-		{
-			group = group,
-			callback = M.sync,
-			desc = "Синхронізація прозорості з vim.g.transparent_background",
-		}
-	)
+	vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI", "FocusGained", "WinEnter", "BufEnter" }, {
+		group = group,
+		callback = M.sync,
+		desc = "Синхронізація прозорості з vim.g.transparent_background",
+	})
 end
 
 return M
