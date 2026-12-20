@@ -2,6 +2,8 @@
 -- 1. УНІВЕРСАЛЬНА ФУНКЦІЯ ВИЗНАЧЕННЯ МЕЖ ЗГОРТАННЯ
 -- =============================================================================
 
+local M = {}
+
 -- Допоміжна функція: перевіряє, чи є рядок лінією-роздільником (==== або ----)
 local function is_separator_line(str)
 	if not str then
@@ -10,7 +12,8 @@ local function is_separator_line(str)
 	return str:match("^#%s*[=-][=-][=-]") ~= nil or str:match("^%-%-%s*[=-][=-][=-]") ~= nil
 end
 
-function _G.custom_heading_fold(lnum)
+-- Повертає рівень згортання для вказаного рядка (v:lnum).
+function M.heading_fold(lnum)
 	local line = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ""
 
 	-- Якщо поточний рядок є роздільником
@@ -29,7 +32,7 @@ end
 -- 2. ФУНКЦІЯ КРАСИВОГО ПРЕВ'Ю ЗГОРНУТОГО БЛОКУ
 -- =============================================================================
 
-function _G.custom_fold_text()
+function M.fold_text()
 	local fs = vim.v.foldstart
 	local fe = vim.v.foldend
 
@@ -57,11 +60,13 @@ vim.api.nvim_create_autocmd({ "FileType", "BufWinEnter" }, {
 		-- vim.schedule гарантує, що налаштування застосуються ПІСЛЯ того, як Treesitter увімкне свої
 		vim.schedule(function()
 			vim.opt_local.foldmethod = "expr"
-			vim.opt_local.foldexpr = "v:lua.custom_heading_fold(v:lnum)"
-			vim.opt_local.foldtext = "v:lua.custom_fold_text()"
+			vim.opt_local.foldexpr = "v:lua.require('config.folding').heading_fold(v:lnum)"
+			vim.opt_local.foldtext = "v:lua.require('config.folding').fold_text()"
 
 			vim.opt_local.foldlevel = 99 -- Відкривати файли розгорнутими
 			vim.opt_local.foldcolumn = "1" -- Ліва панель статусу фолдів (0 — щоб сховати)
 		end)
 	end,
 })
+
+return M

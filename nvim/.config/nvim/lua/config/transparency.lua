@@ -40,7 +40,7 @@ end
 
 -- Перезастосовує тему: базові групи Neovim перераховуються з
 -- colors/themes-manager-*.lua, а групи плагінів — через ColorScheme
--- (float_appearance, lualine та інші реагують на цю подію).
+-- (highlights, lualine та інші реагують на цю подію).
 -- Якщо активна тема не themes_manager, нічого не перемикаємо:
 -- чужа тема не знає про прапорець, тож лише попереджаємо.
 function M.apply()

@@ -6,13 +6,13 @@ vim.g.maplocalleader = "\\"
 
 require("config.options")
 require("core.filetypes")
-require("config.lanmap")
+require("config.langmap")
 require("config.keymaps")
 require("config.autocmds")
 require("config.lazy")
 
 -- Єдина палітра для плаваючих вікон після завантаження Lazy.
-require("config.float_appearance").setup()
+require("config.highlights").setup()
 
 require("config.folding")
 
