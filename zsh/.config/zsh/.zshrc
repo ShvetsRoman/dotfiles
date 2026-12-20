@@ -188,6 +188,9 @@ fi
 
 if (($+commands[fzf])); then
     eval "$(fzf --zsh)"
+    if [[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/fzf/fzf.zsh" ]]; then
+        source "${XDG_CONFIG_HOME:-$HOME/.config}/fzf/fzf.zsh"
+    fi
 fi
 
 if (($+commands[zoxide])); then
@@ -196,7 +199,9 @@ fi
 
 if (($+commands[starship])); then
     # Читається бінарником starship під час рендерингу промпта.
-    export STARSHIP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/starship/starship.toml"
+    if [[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/starship/starship.toml" ]]; then
+        export STARSHIP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/starship/starship.toml"
+    fi
     eval "$(starship init zsh)"
 fi
 
