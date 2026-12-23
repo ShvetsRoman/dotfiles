@@ -74,7 +74,7 @@ DRY_RUN=false         # true — показати дії без змін сис�
 FORCE_HOOKS=false     # true — хуки і для вже встановлених пакетів
 QUIET=false           # true — лише повідомлення про помилки
 VERBOSE=false         # true — детальний вивід: пакети й команди
-REQUESTED_CATEGORY="" # категорія з аргументів (порожньо — не вказана)
+declare -a REQUESTED_CATEGORIES=() # категорії з аргументів (порожньо — не вказані)
 START_TIME=""         # час старту для підсумкової тривалості
 
 # Лічильники підсумку.
@@ -1425,21 +1425,37 @@ process_category() {
 # ВИБІР КАТЕГОРІЙ
 # ============================================================
 
-# Повертає список категорій для обробки: усі або одну обрану.
+# Повертає список категорій для обробки: усі або обрані без повторів.
 select_categories() {
+    local requested
     local category
+    local select_all=false
+    local -a selected=()
+    local -A seen=()
 
-    if [[ "$REQUESTED_CATEGORY" == "all" ]]; then
+    for requested in "${REQUESTED_CATEGORIES[@]}"; do
+        if [[ "$requested" == "all" ]]; then
+            select_all=true
+            continue
+        fi
+
+        category="$(detect_category "$requested")" || {
+            error "Категорію не знайдено: $requested"
+            return 1
+        }
+
+        if [[ ! -v "seen[$category]" ]]; then
+            seen["$category"]=1
+            selected+=("$category")
+        fi
+    done
+
+    if [[ "$select_all" == true ]]; then
         get_categories
         return 0
     fi
 
-    category="$(detect_category "$REQUESTED_CATEGORY")" || {
-        error "Категорію не знайдено: $REQUESTED_CATEGORY"
-        return 1
-    }
-
-    printf '%s\n' "$category"
+    printf '%s\n' "${selected[@]}"
 }
 
 # Кількість пакетів, які реально треба встановити (для прогресу).
@@ -1492,7 +1508,7 @@ show_help() {
 
     cat <<EOF
 Використання:
-  ./$SCRIPT_NAME <категорія> [параметри]
+  ./$SCRIPT_NAME <категорія>... [параметри]
 
 Категорії:
 EOF
@@ -1531,6 +1547,7 @@ EOF
   ./$SCRIPT_NAME development
   ./$SCRIPT_NAME file-managers
   ./$SCRIPT_NAME internet
+  ./$SCRIPT_NAME system terminal fonts
   ./$SCRIPT_NAME all
   ./$SCRIPT_NAME terminal -n
   ./$SCRIPT_NAME terminal --verbose
@@ -1541,6 +1558,7 @@ EOF
 # Розбирає аргументи CLI; без категорії показує довідку й повертає 1.
 parse_arguments() {
     local arg
+    local -A requested_seen=()
 
     while (($# > 0)); do
         arg="$1"
@@ -1595,20 +1613,25 @@ parse_arguments() {
                 ;;
 
             *)
-                if [[ -n "$REQUESTED_CATEGORY" ]]; then
-                    error "Вкажіть лише одну категорію."
+                # Нормалізуємо введення: регістр, пробіли, "File Managers".
+                arg="$(category_slug "$(trim "${arg,,}")")"
+
+                if [[ -z "$arg" ]]; then
+                    error "Порожня назва категорії."
                     return 1
                 fi
 
-                # Нормалізуємо введення: регістр, пробіли, "File Managers".
-                REQUESTED_CATEGORY="$(category_slug "$(trim "${arg,,}")")"
+                if [[ ! -v "requested_seen[$arg]" ]]; then
+                    requested_seen["$arg"]=1
+                    REQUESTED_CATEGORIES+=("$arg")
+                fi
                 ;;
         esac
 
         shift
     done
 
-    if [[ -z "$REQUESTED_CATEGORY" ]]; then
+    if [[ "${#REQUESTED_CATEGORIES[@]}" -eq 0 ]]; then
         show_help
         return 1
     fi
