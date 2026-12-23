@@ -117,8 +117,9 @@ zstyle ':completion:*' list-dirs-first true
 # Усередині кожного блоку сортувати за назвою
 zstyle ':completion:*' file-sort name
 
-# Показувати `..` (батьківський каталог), але не `.`
-zstyle ':completion:*' special-dirs ..
+# Не додавати `..` і `.` до списку автодоповнення.
+# `../` можна ввести вручну — він і так працює як шлях
+zstyle ':completion:*' special-dirs false
 
 # Опції команд (--help, -v) лишати в порядку з довідки, не за алфавітом
 zstyle ':completion:complete:*:options' sort false
