@@ -1093,26 +1093,72 @@ install_paru() {
         return 0
     fi
 
+    local -a paru_deps=()
+    local need_rustup=false
+
+    # Збираємо всі відсутні залежності ДО початку збірки paru.
     # makepkg постачається пакетом pacman, тому його наявність не означає,
     # що base-devel встановлено. Перевіряємо команди, без яких makepkg
     # завершується помилкою "Cannot find the ... binary".
     if ! command -v git &>/dev/null ||
         ! command -v fakeroot &>/dev/null ||
-        ! command -v debugedit &>/dev/null; then
+        ! command -v debugedit &>/dev/null ||
+        ! command -v makepkg &>/dev/null; then
+        paru_deps+=(git base-devel)
+    fi
 
-        info "Встановлення git та base-devel..."
+    # Сучасний paru має makedepends = cargo, тому без Rust збірка
+    # завершується помилкою makepkg.
+    if ! cargo --version &>/dev/null; then
+        if pacman -Qq rustup &>/dev/null; then
+            need_rustup=true
+        else
+            paru_deps+=(rust)
+        fi
+    fi
 
-        if ! sudo pacman -S --needed --noconfirm -- git base-devel; then
-            error "Не вдалося встановити залежності для paru."
+    # paru динамічно лінкується з libssl/libcrypto (пакет openssl).
+    if ! pacman -Qq openssl &>/dev/null; then
+        paru_deps+=(openssl)
+    fi
+
+    if [[ "${#paru_deps[@]}" -gt 0 ]]; then
+        info "Встановлення залежностей paru: ${paru_deps[*]}..."
+
+        if ! sudo pacman -S --needed --noconfirm -- "${paru_deps[@]}"; then
+            error "Не вдалося встановити залежності для paru: ${paru_deps[*]}"
+            return 1
+        fi
+    fi
+
+    if [[ "$need_rustup" == true ]]; then
+        if ! command -v rustup &>/dev/null; then
+            error "rustup встановлено, але команду rustup не знайдено."
             return 1
         fi
 
-        if ! command -v git &>/dev/null ||
-            ! command -v fakeroot &>/dev/null ||
-            ! command -v debugedit &>/dev/null; then
-            error "Після встановлення не знайдено git, fakeroot або debugedit."
+        info "Встановлення toolchain Rust через rustup..."
+
+        if ! rustup default stable; then
+            error "Не вдалося встановити toolchain Rust через rustup."
             return 1
         fi
+    fi
+
+    hash -r
+
+    # Остаточна перевірка: збірка має починатися лише з готовими залежностями.
+    if ! command -v git &>/dev/null ||
+        ! command -v fakeroot &>/dev/null ||
+        ! command -v debugedit &>/dev/null ||
+        ! command -v makepkg &>/dev/null; then
+        error "Після встановлення не знайдено git, fakeroot, debugedit або makepkg."
+        return 1
+    fi
+
+    if ! cargo --version &>/dev/null; then
+        error "Після встановлення не знайдено cargo."
+        return 1
     fi
 
     local temp_dir
@@ -1141,6 +1187,9 @@ install_paru() {
     fi
 
     rm -rf -- "$temp_dir"
+
+    # Скидаємо кеш команд, щоб знайти щойно встановлений paru.
+    hash -r
 
     if ! command -v paru &>/dev/null; then
         error "paru не знайдено після встановлення."
@@ -1537,7 +1586,7 @@ EOF
 
 Примітки:
   - Для AUR-пакетів потрібен paru. Якщо його немає, скрипт збере
-    його з AUR через makepkg (потрібні base-devel, rust/cargo).
+    його з AUR через makepkg і сам встановить base-devel та Rust.
   - Перед встановленням рекомендовано оновити систему: sudo pacman -Syu
 
 Приклади:
